@@ -8,6 +8,7 @@
   let attachedContext = [];
   let attachedSkills = [];
   let isStreaming = false;
+  let pendingChatQueueCount = 0;
   let streamingMsgId = null;
   let streamingSessionId = null;
   let streamingModelTitle = '';
@@ -582,7 +583,6 @@
 
   // Send logic
   function sendCurrentMessage(includeActiveFile = false) {
-    if (isStreaming) return;
     const text = chatInput.value.trim();
     const attachments = [...attachedContext];
     if (includeActiveFile && !attachments.some((a) => a.provider === 'current_file')) {
@@ -596,7 +596,14 @@
     attachedSkills = [];
     renderContextChips();
     closeAllPopovers();
-    vscode.postMessage({ type: 'sendMessage', text, attachments, skillIds });
+    vscode.postMessage({
+      type: 'sendMessage',
+      text,
+      attachments,
+      skillIds,
+      sessionId: appState?.activeSession?.id,
+      mode: appState?.mode
+    });
   }
 
   document.getElementById('btn-send').addEventListener('click', () => sendCurrentMessage(false));
@@ -2020,13 +2027,22 @@
         if (upsertActiveSessionMessage(msg.sessionId, msg.message)) renderMessages();
         break;
 
+      case 'chatQueueUpdate': {
+        pendingChatQueueCount = Number.isInteger(msg.queuedCount) ? msg.queuedCount : 0;
+        const queueStatus = document.getElementById('chat-queue-status');
+        queueStatus.classList.toggle('hidden', pendingChatQueueCount === 0);
+        queueStatus.textContent = pendingChatQueueCount === 1
+          ? '1 queued — runs next'
+          : `${pendingChatQueueCount} queued — run in order`;
+        break;
+      }
+
       case 'streamStart': {
         isStreaming = true;
         streamingMsgId = msg.messageId;
         streamingSessionId = msg.sessionId;
         streamingModelTitle = msg.modelTitle || 'CodePilot Coder';
         streamingText = '';
-        document.getElementById('btn-send').classList.add('hidden');
         document.getElementById('btn-stop').classList.remove('hidden');
         renderMessages();
         break;
@@ -2059,7 +2075,6 @@
           streamingModelTitle = '';
           streamingText = '';
           document.getElementById('btn-stop').classList.add('hidden');
-          document.getElementById('btn-send').classList.remove('hidden');
         }
         const updatedActiveSession = msg.message && upsertActiveSessionMessage(sessionId, msg.message);
         if (isCurrentStream || updatedActiveSession) renderMessages();
@@ -2077,7 +2092,6 @@
           streamingModelTitle = '';
           streamingText = '';
           document.getElementById('btn-stop').classList.add('hidden');
-          document.getElementById('btn-send').classList.remove('hidden');
           renderMessages();
         } else if (failedMessageId && appState?.activeSession?.id === msg.sessionId) {
           chatMessagesEl.querySelector(`[data-msg-id="${failedMessageId}"]`)?.remove();

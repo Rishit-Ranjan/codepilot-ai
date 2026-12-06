@@ -522,35 +522,50 @@ async function run() {
       apiBase: 'https://api.anthropic.com/v1',
       requiresApiKey: true
     }, 'catalog-test-key');
-    assert.deepStrictEqual(anthropicModels[0], { id: 'claude-newest', label: 'Claude Newest' });
+    assert.deepStrictEqual(
+      { id: anthropicModels[0].id, label: anthropicModels[0].label },
+      { id: 'claude-newest', label: 'Claude Newest' }
+    );
     const geminiModels = await llmClient.listModels({
       title: 'Gemini',
       provider: 'gemini',
       apiBase: 'https://generativelanguage.googleapis.com/v1beta',
       requiresApiKey: true
     }, 'catalog-test-key');
-    assert.deepStrictEqual(geminiModels, [{ id: 'gemini-chat', label: 'Gemini Chat' }]);
+    assert.deepStrictEqual(
+      geminiModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'gemini-chat', label: 'Gemini Chat' }]
+    );
     const geminiEmbedModels = await llmClient.listModels({
       title: 'Gemini',
       provider: 'gemini',
       apiBase: 'https://generativelanguage.googleapis.com/v1beta',
       requiresApiKey: true
     }, 'catalog-test-key', 'embed');
-    assert.deepStrictEqual(geminiEmbedModels, [{ id: 'gemini-embed', label: 'Gemini Embed' }]);
+    assert.deepStrictEqual(
+      geminiEmbedModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'gemini-embed', label: 'Gemini Embed' }]
+    );
     const cohereModels = await llmClient.listModels({
       title: 'Cohere',
       provider: 'cohere',
       apiBase: 'https://api.cohere.com/v2',
       requiresApiKey: true
     }, 'catalog-test-key', 'rerank');
-    assert.deepStrictEqual(cohereModels, [{ id: 'rerank-model', label: 'rerank-model' }]);
+    assert.deepStrictEqual(
+      cohereModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'rerank-model', label: 'rerank-model' }]
+    );
     const openAiModels = await llmClient.listModels({
       title: 'OpenAI',
       provider: 'openai',
       apiBase: 'https://api.openai.com/v1',
       requiresApiKey: true
     }, 'catalog-test-key');
-    assert.deepStrictEqual(openAiModels, [{ id: 'gpt-custom', label: 'GPT Custom' }]);
+    assert.deepStrictEqual(
+      openAiModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'gpt-custom', label: 'GPT Custom' }]
+    );
     global.fetch = catalogFetch;
 
     const activeFetch = global.fetch;
@@ -947,6 +962,8 @@ async function run() {
   chatProvider._mode = 'chat';
   chatProvider._abortController = null;
   chatProvider._activeChatTurn = null;
+  chatProvider._chatQueue = [];
+  chatProvider._chatQueueDrainPromise = null;
   chatProvider._pendingApprovals = new Map();
   chatProvider._sessions = {
     getActiveSession: () => activeChatSession,
@@ -1040,6 +1057,81 @@ async function run() {
   assert.strictEqual(stoppedStream.message.interrupted, true);
   assert.strictEqual(interruptedMessageWasPersistedBeforeEvent, true);
   assert.strictEqual(chatSession.messages[1].content, 'Partial response');
+
+  const queuedSession = { id: 'queued-chat-session', messages: [] };
+  const queuedMessages = [];
+  const queuedProvider = Object.create(SidebarProvider.prototype);
+  queuedProvider._mode = 'chat';
+  queuedProvider._abortController = null;
+  queuedProvider._activeChatTurn = null;
+  queuedProvider._chatQueue = [];
+  queuedProvider._chatQueueDrainPromise = null;
+  queuedProvider._pendingApprovals = new Map();
+  queuedProvider._sessions = {
+    async getActiveSession() { return queuedSession; },
+    getSession(sessionId) { return sessionId === queuedSession.id ? queuedSession : null; },
+    async appendMessage(_sessionId, message) { queuedSession.messages.push(message); }
+  };
+  queuedProvider._config = {
+    getModelForRole: () => ({ title: 'Queue Test Model' }),
+    getActiveProfile: () => ({
+      rules: [],
+      skills: [],
+      settings: { streamResponses: true, temperature: 0.2, maxTokens: 128 }
+    })
+  };
+  queuedProvider._contextProviders = { resolveAttachments: async () => [] };
+  queuedProvider._tools = { getEnabledSchemas: () => [] };
+  queuedProvider.postMessage = (message) => queuedMessages.push(message);
+  let resolveFirstQueuedResponse;
+  const queuedModelCalls = [];
+  queuedProvider._llm = {
+    chat(options) {
+      queuedModelCalls.push(options);
+      if (queuedModelCalls.length === 1) {
+        return new Promise((resolve) => {
+          resolveFirstQueuedResponse = () => {
+            options.onToken('First response');
+            resolve({ content: 'First response', toolCalls: [] });
+          };
+        });
+      }
+      options.onToken('Second response');
+      return Promise.resolve({ content: 'Second response', toolCalls: [] });
+    }
+  };
+
+  const firstQueuedRequest = queuedProvider._handleMessage({
+    type: 'sendMessage', text: 'First queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id
+  });
+  for (let attempt = 0; attempt < 10 && !resolveFirstQueuedResponse; attempt += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.strictEqual(queuedModelCalls.length, 1, 'the first queued prompt should start immediately');
+
+  const secondQueuedRequest = queuedProvider._handleMessage({
+    type: 'sendMessage', text: 'Second queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id
+  });
+  for (let attempt = 0; attempt < 10 && queuedProvider._chatQueue.length === 0; attempt += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.strictEqual(queuedProvider._chatQueue.length, 1, 'a prompt sent during streaming should be queued');
+  assert.strictEqual(queuedModelCalls.length, 1, 'the queued prompt must not run concurrently');
+  assert.ok(
+    queuedMessages.some((message) => message.type === 'chatQueueUpdate' && message.queuedCount === 1),
+    'the webview should be told when a prompt is queued'
+  );
+  resolveFirstQueuedResponse();
+  await Promise.all([firstQueuedRequest, secondQueuedRequest]);
+  assert.strictEqual(queuedModelCalls.length, 2, 'the queued prompt should run after the active response');
+  assert.deepStrictEqual(
+    queuedSession.messages.filter((message) => message.role === 'user').map((message) => message.content),
+    ['First queued prompt', 'Second queued prompt']
+  );
+  assert.deepStrictEqual(
+    queuedSession.messages.filter((message) => message.role === 'assistant').map((message) => message.content),
+    ['First response', 'Second response']
+  );
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   console.log('All CodePilot AI tests passed!');

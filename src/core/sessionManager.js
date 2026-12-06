@@ -56,6 +56,10 @@ class SessionManager {
     return found || await this.createSession();
   }
 
+  getSession(sessionId) {
+    return this._sessions.find((session) => session.id === sessionId) || null;
+  }
+
   getLastNonEmptySession() {
     return this._sessions.find(
       (s) => s.id !== this._activeSessionId && s.messages && s.messages.length > 0

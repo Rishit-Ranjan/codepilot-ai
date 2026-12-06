@@ -363,6 +363,11 @@ textarea:focus-visible,
   flex-wrap: wrap;
 }
 
+#chat-queue-status {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .cp-primary-btn {
   min-height: 32px;
   background: var(--accent);

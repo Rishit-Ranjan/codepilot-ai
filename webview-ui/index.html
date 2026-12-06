@@ -72,7 +72,7 @@
             id="chat-input"
             class="cp-textarea"
             rows="3"
-            placeholder="Ask anything, '@' to add context"
+            placeholder="Ask anything; send another prompt to queue it while the AI responds"
             aria-label="Ask CodePilot Coder"
           ></textarea>
 
@@ -170,11 +170,12 @@
           </div>
 
           <div class="cp-composer-right">
+            <span id="chat-queue-status" class="cp-muted hidden" role="status" aria-live="polite"></span>
             <button id="btn-send-active-file" class="cp-ghost-btn" title="Attach Active File">
               <span class="cp-kbd">Ctrl&#9166;</span> Active file
             </button>
-            <button id="btn-send" class="cp-primary-btn" title="Send Message (Enter)">&#8629; Enter</button>
-            <button id="btn-stop" class="cp-danger-btn hidden" title="Stop Generation">&#9632; Stop</button>
+            <button id="btn-send" class="cp-primary-btn" title="Send or queue message (Enter)">&#8629; Enter</button>
+            <button id="btn-stop" class="cp-danger-btn hidden" title="Stop the active response; queued messages will continue">&#9632; Stop</button>
           </div>
         </div>
       </div>

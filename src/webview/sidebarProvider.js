@@ -25,6 +25,8 @@ class SidebarProvider {
     this._mode = 'chat'; // 'chat' | 'plan' | 'agent'
     this._abortController = null;
     this._activeChatTurn = null;
+    this._chatQueue = [];
+    this._chatQueueDrainPromise = null;
     this._reindexPromise = null;
     this._reindexRoot = '';
     this._pendingApprovals = new Map();
@@ -104,22 +106,7 @@ class SidebarProvider {
           break;
 
         case 'sendMessage':
-          if (this._activeChatTurn) {
-            this.postMessage({
-              type: 'errorToast',
-              message: 'A chat response is already in progress.'
-            });
-            break;
-          }
-          {
-            const activeChatTurn = this._runChatTurn(msg);
-            this._activeChatTurn = activeChatTurn;
-            try {
-              await activeChatTurn;
-            } finally {
-              if (this._activeChatTurn === activeChatTurn) this._activeChatTurn = null;
-            }
-          }
+          await this._enqueueChatTurn(msg);
           break;
 
         case 'stopGeneration':
@@ -641,8 +628,74 @@ class SidebarProvider {
     await activeChatTurn;
   }
 
+  async _enqueueChatTurn(msg) {
+    const activeSession = await this._sessions.getActiveSession();
+    const queuedMessage = {
+      ...msg,
+      sessionId: msg.sessionId || activeSession.id,
+      mode: ['chat', 'plan', 'agent'].includes(msg.mode) ? msg.mode : this._mode
+    };
+    let resolveCompletion;
+    const completion = new Promise((resolve) => {
+      resolveCompletion = resolve;
+    });
+    this._chatQueue.push({ message: queuedMessage, resolve: resolveCompletion });
+    this._postChatQueueStatus();
+    this._drainChatQueue();
+    await completion;
+  }
+
+  _postChatQueueStatus() {
+    this.postMessage({
+      type: 'chatQueueUpdate',
+      queuedCount: this._chatQueue.length,
+      active: Boolean(this._activeChatTurn)
+    });
+  }
+
+  _drainChatQueue() {
+    if (this._chatQueueDrainPromise) return;
+    const drainPromise = (async () => {
+      while (this._chatQueue.length > 0) {
+        const job = this._chatQueue.shift();
+        const activeChatTurn = this._runChatTurn(job.message);
+        this._activeChatTurn = activeChatTurn;
+        this._postChatQueueStatus();
+        try {
+          await activeChatTurn;
+        } catch (err) {
+          this.postMessage({
+            type: 'errorToast',
+            message: err.message || 'Unable to process the queued message.'
+          });
+        } finally {
+          if (this._activeChatTurn === activeChatTurn) this._activeChatTurn = null;
+          job.resolve();
+          this._postChatQueueStatus();
+        }
+      }
+    })();
+    this._chatQueueDrainPromise = drainPromise;
+    drainPromise.then(
+      () => {
+        if (this._chatQueueDrainPromise === drainPromise) this._chatQueueDrainPromise = null;
+      },
+      (err) => {
+        if (this._chatQueueDrainPromise === drainPromise) this._chatQueueDrainPromise = null;
+        this.postMessage({
+          type: 'errorToast',
+          message: err.message || 'The chat queue stopped unexpectedly.'
+        });
+      }
+    );
+  }
+
   async _runChatTurn(msg) {
-    const session = await this._sessions.getActiveSession();
+    const session = msg.sessionId && this._sessions.getSession
+      ? this._sessions.getSession(msg.sessionId)
+      : await this._sessions.getActiveSession();
+    if (!session) throw new Error('The chat session for this queued message no longer exists.');
+    const mode = ['chat', 'plan', 'agent'].includes(msg.mode) ? msg.mode : this._mode;
     const userText = String(msg.text || '').trim();
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
     if (!userText && attachments.length === 0) return;
@@ -653,12 +706,12 @@ class SidebarProvider {
       if (this._abortController === abortController) this._abortController = null;
     };
     const userMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       role: 'user',
       content: userText,
       attachments: attachments.map((a) => ({ provider: a.provider, label: a.label })),
       skillIds: Array.isArray(msg.skillIds) ? msg.skillIds : [],
-      mode: this._mode,
+      mode,
       timestamp: Date.now()
     };
     try {
@@ -714,13 +767,13 @@ class SidebarProvider {
 
     const systemParts = [
       'You are CodePilot AI, a precise, privacy-conscious AI coding assistant inside VS Code.',
-      `Current Mode: ${this._mode.toUpperCase()}.`
+      `Current Mode: ${mode.toUpperCase()}.`
     ];
-    if (this._mode === 'plan') {
+    if (mode === 'plan') {
       systemParts.push(
         'In PLAN mode, produce a clear step-by-step architectural and implementation plan before making changes. Do not modify files.'
       );
-    } else if (this._mode === 'agent') {
+    } else if (mode === 'agent') {
       systemParts.push(
         'In AGENT mode, you can call the provided workspace tools to inspect files, search @codebase, check diagnostics, and make targeted edits.'
       );
@@ -752,7 +805,7 @@ class SidebarProvider {
       last.content = `${ctxText}\n\n---\nUser Request:\n${last.content}`;
     }
 
-    const assistantMsgId = `msg-${Date.now() + 1}`;
+    const assistantMsgId = `msg-${Date.now() + 1}-${Math.random().toString(36).slice(2, 8)}`;
     this.postMessage({
       type: 'streamStart',
       messageId: assistantMsgId,
@@ -760,12 +813,12 @@ class SidebarProvider {
       modelTitle: chatModel.title
     });
 
-    const tools = this._mode === 'agent' ? this._tools.getEnabledSchemas() : [];
+    const tools = mode === 'agent' ? this._tools.getEnabledSchemas() : [];
     let accumulatedText = '';
 
     try {
       let iterations = 0;
-      const maxAgentSteps = this._mode === 'agent' ? 6 : 1;
+      const maxAgentSteps = mode === 'agent' ? 6 : 1;
 
       while (iterations < maxAgentSteps) {
         if (abortController.signal.aborted) {
@@ -793,7 +846,7 @@ class SidebarProvider {
           }
         });
 
-        if (!result.toolCalls || result.toolCalls.length === 0 || this._mode !== 'agent') {
+        if (!result.toolCalls || result.toolCalls.length === 0 || mode !== 'agent') {
           break;
         }
 

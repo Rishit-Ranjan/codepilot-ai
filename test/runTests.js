@@ -14,6 +14,7 @@ import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
 import { SidebarProvider } from '../src/webview/sidebarProvider.js';
 import { ContextProviderService } from '../src/context/contextProviders.js';
 import { buildCliInput, buildCliInvocation, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
+import { CliSessionManager } from '../src/cli/cliSessionManager.js';
 
 function createMockSecretStorage() {
   const store = new Map();
@@ -76,6 +77,27 @@ async function run() {
     getSessionId('claude', { type: 'system', subtype: 'init', session_id: claudeSessionId }),
     claudeSessionId
   );
+  const cliSessionStorage = createMockMemento();
+  const cliSessions = new CliSessionManager(cliSessionStorage);
+  const firstCliSession = await cliSessions.createSession('claude', 'readOnly');
+  const { assistantMessageId } = await cliSessions.beginTurn(
+    'claude',
+    firstCliSession.id,
+    'Suggest a safe change',
+    'readOnly'
+  );
+  await cliSessions.setCliSessionId(firstCliSession.id, 'claude', claudeSessionId);
+  await cliSessions.finishTurn(firstCliSession.id, 'claude', assistantMessageId, 'Here is a diff.');
+  const secondCliSession = await cliSessions.createSession('claude', 'allowEdits');
+  assert.notStrictEqual(firstCliSession.id, secondCliSession.id);
+  assert.strictEqual(cliSessions.getResumeId(firstCliSession.id, 'claude'), claudeSessionId);
+  assert.strictEqual(cliSessions.getResumeId(firstCliSession.id, 'gemini'), '');
+  assert.strictEqual((await cliSessions.getUiState()).claude.sessions.length, 1);
+  assert.strictEqual((await cliSessions.switchSession('claude', firstCliSession.id)).title, 'Suggest a safe change');
+  assert.strictEqual(await cliSessions.deleteSession('claude', firstCliSession.id), true);
+  assert.strictEqual(cliSessions.getSession(firstCliSession.id, 'claude'), null);
+  const restoredCliSessions = new CliSessionManager(cliSessionStorage);
+  assert.strictEqual((await restoredCliSessions.getActiveSession('claude')).id, secondCliSession.id);
 
   // 1. SecretManager tests
   const mockSecrets = createMockSecretStorage();

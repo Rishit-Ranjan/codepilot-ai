@@ -21,6 +21,7 @@ class SidebarProvider {
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._cli = services.cliManager;
+    this._cliSessions = services.cliSessionManager;
 
     this._view = null;
     this._mode = 'chat'; // 'chat' | 'plan' | 'agent'
@@ -65,7 +66,9 @@ class SidebarProvider {
           ? { id: lastSession.id, title: lastSession.title, messageCount: lastSession.messages.length }
           : null,
         sessions: this._sessions.listSessions(),
-        contextProviders: CONTEXT_PROVIDERS
+        contextProviders: CONTEXT_PROVIDERS,
+        cliSessions: await this._cliSessions.getUiState(),
+        cliHistoryMigrated: true
       }
     });
   }
@@ -96,6 +99,7 @@ class SidebarProvider {
     try {
       switch (msg.type) {
         case 'ready':
+          await this._cliSessions.importLegacySessions(msg.legacyCliSessions);
           await this.pushFullState();
           break;
 
@@ -121,7 +125,34 @@ class SidebarProvider {
           break;
 
         case 'cliStop':
-          this._cli?.stop(msg.cliId);
+          this._cli?.stop(msg.cliId, msg.sessionId);
+          break;
+
+        case 'cliNewSession':
+          await this._cliSessions.createSession(msg.cliId, msg.permissionMode);
+          await this._pushCliState();
+          break;
+
+        case 'cliSwitchSession':
+          if (!await this._cliSessions.switchSession(msg.cliId, msg.sessionId)) {
+            throw new Error('That CLI session could not be found.');
+          }
+          await this._pushCliState();
+          break;
+
+        case 'cliDeleteSession':
+          if (this._cli?.isRunningSession(msg.cliId, msg.sessionId)) {
+            this._cli.stop(msg.cliId, msg.sessionId);
+          }
+          await this._cliSessions.deleteSession(msg.cliId, msg.sessionId);
+          await this._pushCliState();
+          break;
+
+        case 'cliSetPermissionMode':
+          if (!await this._cliSessions.setPermissionMode(msg.cliId, msg.sessionId, msg.permissionMode)) {
+            throw new Error('That CLI session could not be found.');
+          }
+          await this._pushCliState();
           break;
 
         case 'toolApprovalResponse': {
@@ -453,32 +484,90 @@ class SidebarProvider {
     const cliId = msg.cliId;
     const prompt = typeof msg.prompt === 'string' ? msg.prompt.trim() : '';
     const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-    if (!this._cli) throw new Error('CLI integrations are unavailable.');
+    let session;
+    let assistantMessageId;
+    let responseText = '';
+    let persistSessionId = Promise.resolve();
 
     try {
-      await this._cli.run({
+      if (!this._cli || !this._cliSessions) throw new Error('CLI integrations are unavailable.');
+      if (!prompt) throw new Error('Enter a prompt first.');
+      if (!workspaceRoot) throw new Error('Open a workspace folder before starting a CLI session.');
+
+      session = msg.sessionId
+        ? this._cliSessions.getSession(msg.sessionId, cliId)
+        : await this._cliSessions.getActiveSession(cliId);
+      if (!session) throw new Error('That CLI session could not be found.');
+      await this._cliSessions.switchSession(cliId, session.id);
+      const permissionMode = ['readOnly', 'allowEdits'].includes(msg.permissionMode)
+        ? msg.permissionMode
+        : session.permissionMode;
+      const turn = await this._cliSessions.beginTurn(cliId, session.id, prompt, permissionMode);
+      assistantMessageId = turn.assistantMessageId;
+      await this._pushCliState();
+
+      const result = await this._cli.run({
         cliId,
         prompt,
         cwd: workspaceRoot,
-        sessionId: msg.sessionId || '',
-        permissionMode: msg.permissionMode,
-        onEvent: (event) => this.postMessage({
-          ...event,
-          type: 'cliEvent',
-          eventType: event.type,
-          cliId,
-          correlationId: msg.correlationId
-        })
+        sessionId: this._cliSessions.getResumeId(session.id, cliId),
+        sessionKey: session.id,
+        permissionMode,
+        onEvent: (event) => {
+          if (event.type === 'text') responseText += event.text;
+          if (event.type === 'session') {
+            persistSessionId = persistSessionId.then(() =>
+              this._cliSessions.setCliSessionId(session.id, cliId, event.sessionId)
+            );
+          }
+          this.postMessage({
+            ...event,
+            type: 'cliEvent',
+            eventType: event.type,
+            cliId,
+            sessionId: session.id,
+            correlationId: msg.correlationId
+          });
+        }
       });
+      await persistSessionId;
+      await this._cliSessions.finishTurn(
+        session.id,
+        cliId,
+        assistantMessageId,
+        responseText,
+        result.error,
+        result.stopped
+      );
+      await this._pushCliState();
     } catch (error) {
+      if (session && assistantMessageId) {
+        await this._cliSessions.finishTurn(
+          session.id,
+          cliId,
+          assistantMessageId,
+          responseText,
+          error.message || 'Unable to start the CLI.'
+        );
+        await this._pushCliState();
+      }
       this.postMessage({
         type: 'cliEvent',
         cliId,
         eventType: 'error',
+        sessionId: session?.id || '',
         correlationId: msg.correlationId,
         message: error.message || 'Unable to start the CLI.'
       });
     }
+  }
+
+  async _pushCliState() {
+    this.postMessage({
+      type: 'cliStateUpdate',
+      cliSessions: await this._cliSessions.getUiState(),
+      cliHistoryMigrated: true
+    });
   }
 
   async _testModel(role, modelId) {

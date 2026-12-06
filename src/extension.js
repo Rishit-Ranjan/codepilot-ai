@@ -10,6 +10,7 @@ import { ContextProviderService } from './context/contextProviders.js';
 import { BuiltInToolsRunner } from './tools/builtInTools.js';
 import { SidebarProvider } from './webview/sidebarProvider.js';
 import { CliManager } from './cli/cliManager.js';
+import { CliSessionManager } from './cli/cliSessionManager.js';
 
 const { window, commands, ProgressLocation, languages, Range, Position, InlineCompletionItem } = vscode;
 
@@ -62,6 +63,7 @@ async function activate(context) {
   const contextProviders = new ContextProviderService(vscode, indexer, configManager, llmClient);
   const toolsRunner = new BuiltInToolsRunner(vscode, configManager, indexer);
   const cliManager = new CliManager();
+  const cliSessionManager = new CliSessionManager(context.workspaceState);
   context.subscriptions.push(cliManager);
 
   const sidebarProvider = new SidebarProvider(vscode, context, {
@@ -72,7 +74,8 @@ async function activate(context) {
     indexer,
     contextProviders,
     toolsRunner,
-    cliManager
+    cliManager,
+    cliSessionManager
   });
 
   context.subscriptions.push(

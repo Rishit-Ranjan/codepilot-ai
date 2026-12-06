@@ -1276,6 +1276,11 @@ textarea:focus-visible,
   padding: 5px;
 }
 
+.cp-history-note {
+  padding: 7px 9px 0;
+  font-size: 11px;
+}
+
 /* Compact sidebar and mobile-height behavior */
 @media (max-width: 360px) {
   .cp-topbar { padding-inline: 5px; }

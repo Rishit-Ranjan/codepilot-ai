@@ -49,6 +49,8 @@
   const toastMessageEl = document.getElementById('toast-message');
   const toastCloseBtn = document.getElementById('toast-close');
   const historyDrawer = document.getElementById('history-drawer');
+  const historyTitle = document.getElementById('history-title');
+  const historyNote = document.getElementById('history-note');
   const btnHistory = document.getElementById('btn-history');
   const historyList = document.getElementById('history-list');
   const chatInput = document.getElementById('chat-input');
@@ -69,18 +71,18 @@
   const savedCliState = vscode.getState()?.cliState || {};
   const cliState = {
     selected: ['claude', 'gemini'].includes(savedCliState.selected) ? savedCliState.selected : 'claude',
-    sessions: savedCliState.sessions && typeof savedCliState.sessions === 'object' ? savedCliState.sessions : {}
+    permissionModes: savedCliState.permissionModes && typeof savedCliState.permissionModes === 'object'
+      ? savedCliState.permissionModes
+      : {},
+    historyMigrated: savedCliState.historyMigrated === true,
+    legacySessions: savedCliState.legacySessions ||
+      (savedCliState.historyMigrated ? null : savedCliState.sessions) ||
+      null
   };
-  for (const conversation of Object.values(cliState.sessions)) {
-    if (conversation?.busy) {
-      conversation.busy = false;
-      conversation.runId = '';
-      conversation.status = 'The previous CLI process was interrupted.';
-    }
-    if (conversation && !['readOnly', 'allowEdits'].includes(conversation.permissionMode)) {
-      conversation.permissionMode = 'readOnly';
-    }
-  }
+  let cliSessionsState = {};
+  const cliRunning = Object.create(null);
+  const cliRunIds = Object.create(null);
+  const cliRunSessionIds = Object.create(null);
 
   // Popovers
   const menuMode = document.getElementById('menu-mode-picker');
@@ -146,99 +148,149 @@
     showToast(text, text.startsWith('Ollama is unavailable.'));
   }
 
+  function getCliProviderState(cliId = cliState.selected) {
+    return cliSessionsState[cliId] || { activeSession: null, sessions: [] };
+  }
+
   function getCliConversation(cliId = cliState.selected) {
-    if (!cliState.sessions[cliId]) {
-      cliState.sessions[cliId] = {
-        sessionId: '',
-        messages: [],
-        busy: false,
-        status: 'Ready',
-        runId: '',
-        permissionMode: 'readOnly'
-      };
-    }
-    return cliState.sessions[cliId];
+    return getCliProviderState(cliId).activeSession;
   }
 
   function saveCliState() {
     vscode.setState({ ...vscode.getState(), cliState });
   }
 
+  function renderCliHistory() {
+    const sessions = getCliProviderState().sessions || [];
+    historyTitle.textContent = `${cliState.selected === 'claude' ? 'Claude Code' : 'Gemini CLI'} History`;
+    historyNote.textContent = "Deleting removes the saved entry from CodePilot only; the CLI's own history is unchanged.";
+    historyNote.classList.remove('hidden');
+    historyList.innerHTML = sessions.length
+      ? sessions.map((session) => `
+        <div class="cp-card-row" style="padding:4px 6px;">
+          <button class="cp-menu-item ${session.id === getCliConversation()?.id ? 'active' : ''}" data-cli-switch-session="${escapeHtml(session.id)}">
+            <span>${escapeHtml(session.title)}</span>
+            <span class="cp-muted">${session.messageCount} msgs · ${cliState.selected === 'claude' ? 'Claude Code' : 'Gemini CLI'}</span>
+          </button>
+          <button class="cp-icon-btn" data-cli-delete-session="${escapeHtml(session.id)}" title="Delete CLI session" aria-label="Delete CLI session">
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.5 4.5h11"/>
+              <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/>
+              <path d="M4 4.5l.7 8.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.5"/>
+              <path d="M6.75 7.25v4M9.25 7.25v4"/>
+            </svg>
+          </button>
+        </div>
+      `).join('')
+      : '<p class="cp-muted" style="padding:8px">No saved CLI sessions yet.</p>';
+
+    historyList.querySelectorAll('button[data-cli-switch-session]').forEach((button) => {
+      button.addEventListener('click', () => {
+        vscode.postMessage({
+          type: 'cliSwitchSession',
+          cliId: cliState.selected,
+          sessionId: button.dataset.cliSwitchSession
+        });
+        historyDrawer.classList.add('hidden');
+      });
+    });
+    historyList.querySelectorAll('button[data-cli-delete-session]').forEach((button) => {
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        vscode.postMessage({
+          type: 'cliDeleteSession',
+          cliId: cliState.selected,
+          sessionId: button.dataset.cliDeleteSession
+        });
+      });
+    });
+  }
+
+  function updateCliSessions(state, historyMigrated = false) {
+    cliSessionsState = state && typeof state === 'object' ? state : {};
+    for (const cliId of ['claude', 'gemini']) {
+      const session = cliSessionsState[cliId]?.activeSession;
+      if (session?.permissionMode) cliState.permissionModes[cliId] = session.permissionMode;
+    }
+    if (historyMigrated) {
+      cliState.historyMigrated = true;
+      cliState.legacySessions = null;
+    }
+    saveCliState();
+  }
+
   function renderCliConversation() {
     const conversation = getCliConversation();
+    const cliId = cliState.selected;
     cliProvider.value = cliState.selected;
-    cliPermissionMode.value = conversation.permissionMode;
+    cliPermissionMode.value = conversation?.permissionMode ||
+      (['readOnly', 'allowEdits'].includes(cliState.permissionModes[cliId])
+        ? cliState.permissionModes[cliId]
+        : 'readOnly');
     cliMessagesEl.replaceChildren();
-    for (const message of conversation.messages) {
+    for (const message of conversation?.messages || []) {
       const item = document.createElement('article');
       item.className = `cp-cli-message cp-cli-message-${message.role}`;
       const label = document.createElement('strong');
-      label.textContent = message.role === 'user' ? 'You' : message.role === 'activity' ? 'Activity' : 'CLI';
+      label.textContent = message.role === 'user' ? 'You' : 'CLI';
       const content = document.createElement('pre');
       content.textContent = message.text;
       item.append(label, content);
       cliMessagesEl.appendChild(item);
     }
-    cliStatus.textContent = conversation.status;
-    cliSendButton.disabled = conversation.busy;
-    cliInput.disabled = conversation.busy;
-    cliStopButton.classList.toggle('hidden', !conversation.busy);
-    cliNewButton.disabled = conversation.busy;
-    cliPermissionMode.disabled = conversation.busy;
+    const busy = Boolean(cliRunning[cliId] || conversation?.busy);
+    cliStatus.textContent = cliRunning[cliId]
+      ? 'CLI is running...'
+      : conversation?.status || 'Start a new CLI chat or send a prompt to begin.';
+    cliSendButton.disabled = busy;
+    cliInput.disabled = busy;
+    cliStopButton.classList.toggle('hidden', !busy);
+    cliNewButton.disabled = busy;
+    cliPermissionMode.disabled = busy;
     if (viewCli.classList.contains('active')) {
       cliMessagesEl.scrollTop = cliMessagesEl.scrollHeight;
     }
   }
 
   function handleCliEvent(msg) {
+    if (msg.correlationId && cliRunIds[msg.cliId] !== msg.correlationId) return;
     const conversation = getCliConversation(msg.cliId);
-    if (msg.correlationId && conversation.runId && msg.correlationId !== conversation.runId) return;
     switch (msg.eventType) {
       case 'start':
-        conversation.busy = true;
-        conversation.status = 'Starting CLI...';
+        cliRunning[msg.cliId] = true;
+        cliRunSessionIds[msg.cliId] = msg.sessionId;
         break;
       case 'session':
-        conversation.sessionId = msg.sessionId || '';
         break;
       case 'text': {
-        conversation.status = 'Working...';
-        let response = conversation.messages[conversation.messages.length - 1];
-        if (!response || response.role !== 'assistant') {
-          response = { role: 'assistant', text: '' };
-          conversation.messages.push(response);
-        }
-        if (response.text.length < 100000) {
-          response.text += String(msg.text || '').slice(0, 100000 - response.text.length);
-          if (response.text.length >= 100000) response.text += '\n\n[Output truncated at 100 KB.]';
+        if (conversation?.id === msg.sessionId) {
+          let response = conversation.messages[conversation.messages.length - 1];
+          if (!response || response.role !== 'assistant') {
+            response = { role: 'assistant', text: '' };
+            conversation.messages.push(response);
+          }
+          if (response.text.length < 100000) {
+            response.text += String(msg.text || '').slice(0, 100000 - response.text.length);
+          }
         }
         break;
       }
       case 'activity':
-        conversation.status = String(msg.text || 'CLI activity');
+        if (conversation?.id === msg.sessionId) conversation.status = String(msg.text || 'CLI activity');
         break;
       case 'end':
-        conversation.busy = false;
-        conversation.runId = '';
-        conversation.status = msg.stopped ? 'Stopped' : msg.error ? 'Failed' : 'Finished';
-        if (msg.error) {
-          const response = conversation.messages[conversation.messages.length - 1];
-          const errorText = `CLI error: ${msg.error}`;
-          if (response?.role === 'assistant') response.text += `${response.text ? '\n\n' : ''}${errorText}`;
-          else conversation.messages.push({ role: 'assistant', text: errorText });
-        }
+        delete cliRunning[msg.cliId];
+        delete cliRunIds[msg.cliId];
+        delete cliRunSessionIds[msg.cliId];
         break;
       case 'error':
-        conversation.busy = false;
-        conversation.runId = '';
-        conversation.status = 'Failed';
-        conversation.messages.push({ role: 'assistant', text: `CLI error: ${msg.message || 'Unable to start the CLI.'}` });
+        delete cliRunning[msg.cliId];
+        delete cliRunIds[msg.cliId];
+        delete cliRunSessionIds[msg.cliId];
         break;
       default:
         return;
     }
-    conversation.messages = conversation.messages.slice(-30);
-    saveCliState();
     if (msg.cliId === cliState.selected) renderCliConversation();
   }
 
@@ -246,35 +298,42 @@
     cliState.selected = cliProvider.value;
     saveCliState();
     renderCliConversation();
+    if (!historyDrawer.classList.contains('hidden')) renderCliHistory();
   });
   cliPermissionMode.addEventListener('change', () => {
-    const conversation = getCliConversation();
-    conversation.permissionMode = ['readOnly', 'allowEdits'].includes(cliPermissionMode.value)
+    const permissionMode = ['readOnly', 'allowEdits'].includes(cliPermissionMode.value)
       ? cliPermissionMode.value
       : 'readOnly';
+    const conversation = getCliConversation();
+    cliState.permissionModes[cliState.selected] = permissionMode;
     saveCliState();
+    if (conversation) {
+      vscode.postMessage({
+        type: 'cliSetPermissionMode',
+        cliId: cliState.selected,
+        sessionId: conversation.id,
+        permissionMode
+      });
+    }
     renderCliConversation();
   });
   document.getElementById('cli-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const conversation = getCliConversation();
     const prompt = cliInput.value.trim();
-    if (!prompt || conversation.busy) return;
+    const cliId = cliState.selected;
+    if (!prompt || cliRunning[cliId]) return;
     const correlationId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    conversation.messages.push({ role: 'user', text: prompt });
-    conversation.messages.push({ role: 'assistant', text: '' });
-    conversation.busy = true;
-    conversation.runId = correlationId;
-    conversation.status = 'Starting CLI...';
+    cliRunIds[cliId] = correlationId;
+    cliRunning[cliId] = true;
     cliInput.value = '';
-    saveCliState();
     renderCliConversation();
     vscode.postMessage({
       type: 'cliSendMessage',
-      cliId: cliState.selected,
+      cliId,
       prompt,
-      sessionId: conversation.sessionId,
-      permissionMode: conversation.permissionMode,
+      sessionId: conversation?.id || '',
+      permissionMode: cliPermissionMode.value,
       correlationId
     });
   });
@@ -285,26 +344,24 @@
     }
   });
   cliStopButton.addEventListener('click', () => {
-    vscode.postMessage({ type: 'cliStop', cliId: cliState.selected });
+    vscode.postMessage({
+      type: 'cliStop',
+      cliId: cliState.selected,
+      sessionId: cliRunSessionIds[cliState.selected] || getCliConversation()?.id
+    });
   });
   cliNewButton.addEventListener('click', () => {
-    const conversation = getCliConversation();
-    if (conversation.busy) return;
-    cliState.sessions[cliState.selected] = {
-      sessionId: '',
-      messages: [],
-      busy: false,
-      status: 'New conversation',
-      runId: '',
-      permissionMode: conversation.permissionMode
-    };
-    saveCliState();
-    renderCliConversation();
-    cliInput.focus();
+    if (cliRunning[cliState.selected]) return;
+    vscode.postMessage({
+      type: 'cliNewSession',
+      cliId: cliState.selected,
+      permissionMode: cliPermissionMode.value
+    });
   });
 
   function switchMainView(view) {
     if (view === 'settings') {
+      historyDrawer.classList.add('hidden');
       if (viewChat.classList.contains('active')) lastMainView = 'chat';
       if (viewCli.classList.contains('active')) lastMainView = 'cli';
       tabChat.classList.remove('active');
@@ -325,7 +382,9 @@
       viewSettings.classList.remove('active');
       historyDrawer.classList.add('hidden');
       document.getElementById('btn-new-session').classList.add('hidden');
-      document.getElementById('btn-history').classList.add('hidden');
+      document.getElementById('btn-history').classList.remove('hidden');
+      btnHistory.title = 'CLI Session History';
+      btnHistory.setAttribute('aria-label', 'CLI Session History');
       lastMainView = 'cli';
       renderCliConversation();
     } else {
@@ -336,8 +395,12 @@
       viewSettings.classList.remove('active');
       viewCli.classList.remove('active');
       viewChat.classList.add('active');
+      historyDrawer.classList.add('hidden');
       document.getElementById('btn-new-session').classList.remove('hidden');
       document.getElementById('btn-history').classList.remove('hidden');
+      btnHistory.title = 'Chat History';
+      btnHistory.setAttribute('aria-label', 'Chat History');
+      historyNote.classList.add('hidden');
       lastMainView = 'chat';
     }
   }
@@ -468,6 +531,12 @@
   });
 
   btnHistory.addEventListener('click', () => {
+    if (viewCli.classList.contains('active')) {
+      renderCliHistory();
+    } else {
+      historyTitle.textContent = 'Session History';
+      historyNote.classList.add('hidden');
+    }
     historyDrawer.classList.toggle('hidden');
   });
   document.getElementById('btn-close-history').addEventListener('click', () => {
@@ -1266,6 +1335,7 @@
     });
 
     // History list
+    historyTitle.textContent = 'Session History';
     historyList.innerHTML =
       sessions.length === 0
         ? '<p class="cp-muted" style="padding:8px">No saved sessions yet.</p>'
@@ -2122,12 +2192,28 @@
     switch (msg.type) {
       case 'cliEvent':
         handleCliEvent(msg);
+        if (msg.eventType === 'error') showErrorToast(msg.message);
+        break;
+
+      case 'cliStateUpdate':
+        updateCliSessions(msg.cliSessions, msg.cliHistoryMigrated);
+        renderCliConversation();
+        if (!historyDrawer.classList.contains('hidden') && viewCli.classList.contains('active')) {
+          renderCliHistory();
+        }
         break;
 
       case 'stateUpdate':
         appState = msg.state;
+        if (msg.state.cliSessions) {
+          updateCliSessions(msg.state.cliSessions, msg.state.cliHistoryMigrated);
+        }
         renderTopControls();
         renderMessages();
+        if (viewCli.classList.contains('active')) {
+          renderCliConversation();
+          if (!historyDrawer.classList.contains('hidden')) renderCliHistory();
+        }
         if (viewSettings.classList.contains('active')) renderSettingsTab();
         break;
 
@@ -2431,5 +2517,5 @@
   });
 
   // Notify host ready
-  vscode.postMessage({ type: 'ready' });
+  vscode.postMessage({ type: 'ready', legacyCliSessions: cliState.legacySessions });
 })();

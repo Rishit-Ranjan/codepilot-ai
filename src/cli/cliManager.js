@@ -32,7 +32,7 @@ const CLI_DEFINITIONS = {
   }
 };
 
-function isValidSessionId(cliId, sessionId) {
+function isValidCliSessionId(cliId, sessionId) {
   if (typeof sessionId !== 'string' || sessionId.length > 128) return false;
   return cliId === 'claude'
     ? /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)
@@ -45,7 +45,7 @@ function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly') {
   if (!['readOnly', 'allowEdits'].includes(permissionMode)) {
     throw new Error('Select a supported CLI permission mode.');
   }
-  if (sessionId && !isValidSessionId(cliId, sessionId)) {
+  if (sessionId && !isValidCliSessionId(cliId, sessionId)) {
     throw new Error('The saved CLI session ID is invalid. Start a new CLI session.');
   }
   return {
@@ -87,11 +87,11 @@ class CliManager {
     this._active = new Map();
   }
 
-  run({ cliId, prompt, cwd, sessionId, permissionMode = 'readOnly', onEvent }) {
+  run({ cliId, prompt, cwd, sessionId, sessionKey, permissionMode = 'readOnly', onEvent }) {
     const definition = CLI_DEFINITIONS[cliId];
     if (!definition) return Promise.reject(new Error('Select a supported CLI.'));
     if (this._active.has(cliId)) return Promise.reject(new Error(`${cliId === 'claude' ? 'Claude Code' : 'Gemini CLI'} is already running.`));
-    if (sessionId && !isValidSessionId(cliId, sessionId)) {
+    if (sessionId && !isValidCliSessionId(cliId, sessionId)) {
       return Promise.reject(new Error('The saved CLI session ID is invalid. Start a new CLI session.'));
     }
     if (!cwd) return Promise.reject(new Error('Open a workspace folder before starting a CLI session.'));
@@ -113,7 +113,7 @@ class CliManager {
         return;
       }
 
-      const active = { child, stopped: false };
+      const active = { child, sessionKey, stopped: false };
       this._active.set(cliId, active);
       let stdoutBuffer = '';
       let stderr = '';
@@ -214,9 +214,14 @@ class CliManager {
     });
   }
 
-  stop(cliId) {
+  isRunningSession(cliId, sessionKey) {
     const active = this._active.get(cliId);
-    if (!active) return false;
+    return Boolean(active && (!sessionKey || active.sessionKey === sessionKey));
+  }
+
+  stop(cliId, sessionKey) {
+    const active = this._active.get(cliId);
+    if (!active || (sessionKey && active.sessionKey !== sessionKey)) return false;
     active.stopped = true;
     if (process.platform === 'win32' && active.child.pid) {
       const killer = spawn('taskkill', ['/pid', String(active.child.pid), '/t', '/f'], {
@@ -238,4 +243,11 @@ class CliManager {
   }
 }
 
-export { CliManager, buildCliInput, buildCliInvocation, getAssistantText, getSessionId };
+export {
+  CliManager,
+  buildCliInput,
+  buildCliInvocation,
+  getAssistantText,
+  getSessionId,
+  isValidCliSessionId
+};

@@ -203,16 +203,20 @@
     <!-- EXTERNAL CLI VIEW -->
     <main id="view-cli" class="cp-view" aria-label="External CLI">
       <div class="cp-cli-toolbar">
-        <label for="cli-provider">CLI</label>
-        <select id="cli-provider" class="cp-input">
-          <option value="claude">Claude Code</option>
-          <option value="gemini">Gemini CLI</option>
-        </select>
-        <label for="cli-permission-mode">Permissions</label>
-        <select id="cli-permission-mode" class="cp-input" title="Choose whether the CLI may apply file edits">
-          <option value="readOnly">Read-only suggestions</option>
-          <option value="allowEdits">Allow edits</option>
-        </select>
+        <div class="cp-cli-field">
+          <label for="cli-provider">CLI</label>
+          <select id="cli-provider" class="cp-input">
+            <option value="claude">Claude Code</option>
+            <option value="gemini">Gemini CLI</option>
+          </select>
+        </div>
+        <div class="cp-cli-field">
+          <label for="cli-permission-mode">Permissions</label>
+          <select id="cli-permission-mode" class="cp-input" title="Choose whether the CLI may apply file edits">
+            <option value="readOnly">Read-only suggestions</option>
+            <option value="allowEdits">Allow edits</option>
+          </select>
+        </div>
         <button id="btn-cli-new" class="cp-secondary-btn" type="button" title="Start a new CLI conversation">New</button>
       </div>
       <div class="cp-cli-notice">

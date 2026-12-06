@@ -16,6 +16,7 @@
     <header class="cp-topbar">
       <div class="cp-tabs" role="tablist">
         <button id="tab-chat" class="cp-tab active" role="tab" aria-selected="true">Chat</button>
+        <button id="tab-cli" class="cp-tab" role="tab" aria-selected="false">CLI</button>
       </div>
       <div class="cp-topbar-actions">
         <button id="btn-new-session" class="cp-icon-btn" title="New Chat Session" aria-label="New Chat Session">
@@ -197,6 +198,31 @@
 
       <!-- Chat Message Stream -->
       <div id="chat-messages" class="cp-messages"></div>
+    </main>
+
+    <!-- EXTERNAL CLI VIEW -->
+    <main id="view-cli" class="cp-view" aria-label="External CLI">
+      <div class="cp-cli-toolbar">
+        <label for="cli-provider">CLI</label>
+        <select id="cli-provider" class="cp-input">
+          <option value="claude">Claude Code</option>
+          <option value="gemini">Gemini CLI</option>
+        </select>
+        <button id="btn-cli-new" class="cp-secondary-btn" type="button" title="Start a new CLI conversation">New</button>
+      </div>
+      <div class="cp-cli-notice">
+        Runs the selected CLI on your computer in the open workspace. Its own authentication and permission settings apply; CodePilot does not bypass CLI approvals. Claude Code headless sessions may run project hooks and connect configured MCP servers without a workspace trust prompt.
+      </div>
+      <div id="cli-status" class="cp-cli-status" role="status" aria-live="polite">Ready</div>
+      <div id="cli-messages" class="cp-cli-messages" role="log" aria-live="polite"></div>
+      <form id="cli-form" class="cp-cli-composer">
+        <textarea id="cli-input" class="cp-textarea" rows="3" placeholder="Ask the CLI to work in this workspace..." aria-label="Prompt external CLI"></textarea>
+        <div class="cp-cli-actions">
+          <span class="cp-muted">Enter to send · Shift+Enter for a new line</span>
+          <button id="btn-cli-stop" class="cp-danger-btn hidden" type="button">Stop</button>
+          <button id="btn-cli-send" class="cp-primary-btn" type="submit">Send</button>
+        </div>
+      </form>
     </main>
 
     <!-- SETTINGS / CONFIG VIEW -->

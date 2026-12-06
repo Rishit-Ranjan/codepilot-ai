@@ -20,6 +20,7 @@ class SidebarProvider {
     this._indexer = services.indexer;
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
+    this._cli = services.cliManager;
 
     this._view = null;
     this._mode = 'chat'; // 'chat' | 'plan' | 'agent'
@@ -113,6 +114,14 @@ class SidebarProvider {
           if (this._abortController) {
             this._abortController.abort();
           }
+          break;
+
+        case 'cliSendMessage':
+          await this._runCliMessage(msg);
+          break;
+
+        case 'cliStop':
+          this._cli?.stop(msg.cliId);
           break;
 
         case 'toolApprovalResponse': {
@@ -436,6 +445,37 @@ class SidebarProvider {
       this.postMessage({
         type: 'errorToast',
         message: err.message || 'An unexpected error occurred.'
+      });
+    }
+  }
+
+  async _runCliMessage(msg) {
+    const cliId = msg.cliId;
+    const prompt = typeof msg.prompt === 'string' ? msg.prompt.trim() : '';
+    const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+    if (!this._cli) throw new Error('CLI integrations are unavailable.');
+
+    try {
+      await this._cli.run({
+        cliId,
+        prompt,
+        cwd: workspaceRoot,
+        sessionId: msg.sessionId || '',
+        onEvent: (event) => this.postMessage({
+          ...event,
+          type: 'cliEvent',
+          eventType: event.type,
+          cliId,
+          correlationId: msg.correlationId
+        })
+      });
+    } catch (error) {
+      this.postMessage({
+        type: 'cliEvent',
+        cliId,
+        eventType: 'error',
+        correlationId: msg.correlationId,
+        message: error.message || 'Unable to start the CLI.'
       });
     }
   }

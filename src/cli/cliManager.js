@@ -1,0 +1,230 @@
+'use strict';
+
+import { spawn } from 'child_process';
+
+const CLI_DEFINITIONS = {
+  claude: {
+    command: 'claude',
+    buildArgs(sessionId) {
+      const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
+      if (sessionId) args.push('--resume', sessionId);
+      return args;
+    },
+    buildInput(prompt) {
+      return `${JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } })}\n`;
+    }
+  },
+  gemini: {
+    command: 'gemini',
+    buildArgs(sessionId) {
+      const args = ['--prompt', '', '--output-format', 'stream-json'];
+      if (sessionId) args.push('--resume', sessionId);
+      return args;
+    },
+    buildInput(prompt) {
+      return `${prompt}\n`;
+    }
+  }
+};
+
+function isValidSessionId(cliId, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId.length > 128) return false;
+  return cliId === 'claude'
+    ? /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)
+    : /^[A-Za-z0-9_-]+$/.test(sessionId);
+}
+
+function buildCliInvocation(cliId, sessionId) {
+  const definition = CLI_DEFINITIONS[cliId];
+  if (!definition) throw new Error('Select a supported CLI.');
+  if (sessionId && !isValidSessionId(cliId, sessionId)) {
+    throw new Error('The saved CLI session ID is invalid. Start a new CLI session.');
+  }
+  return { command: definition.command, args: definition.buildArgs(sessionId || '') };
+}
+
+function buildCliInput(cliId, prompt) {
+  const definition = CLI_DEFINITIONS[cliId];
+  if (!definition) throw new Error('Select a supported CLI.');
+  return definition.buildInput(prompt);
+}
+
+function getAssistantText(cliId, event) {
+  if (cliId === 'gemini') {
+    return event.type === 'message' && event.role === 'assistant' && typeof event.content === 'string'
+      ? event.content
+      : '';
+  }
+  if (event.type === 'stream_event' && event.event?.delta?.type === 'text_delta') {
+    return typeof event.event.delta.text === 'string' ? event.event.delta.text : '';
+  }
+  return '';
+}
+
+function getSessionId(cliId, event) {
+  if (cliId === 'gemini' && event.type === 'init') {
+    return event.session_id || event.sessionId || '';
+  }
+  if (cliId === 'claude' && event.type === 'system' && event.subtype === 'init') {
+    return event.session_id || event.sessionId || '';
+  }
+  return '';
+}
+
+class CliManager {
+  constructor() {
+    this._active = new Map();
+  }
+
+  run({ cliId, prompt, cwd, sessionId, onEvent }) {
+    const definition = CLI_DEFINITIONS[cliId];
+    if (!definition) return Promise.reject(new Error('Select a supported CLI.'));
+    if (this._active.has(cliId)) return Promise.reject(new Error(`${cliId === 'claude' ? 'Claude Code' : 'Gemini CLI'} is already running.`));
+    if (sessionId && !isValidSessionId(cliId, sessionId)) {
+      return Promise.reject(new Error('The saved CLI session ID is invalid. Start a new CLI session.'));
+    }
+    if (!cwd) return Promise.reject(new Error('Open a workspace folder before starting a CLI session.'));
+    if (typeof prompt !== 'string' || !prompt.trim()) return Promise.reject(new Error('Enter a prompt first.'));
+
+    const { command, args } = buildCliInvocation(cliId, sessionId);
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(command, args, {
+          cwd,
+          // Windows CLI installs commonly expose .cmd shims; prompts are sent over stdin, not shell arguments.
+          shell: process.platform === 'win32',
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+      } catch (error) {
+        reject(error);
+        return;
+      }
+
+      const active = { child, stopped: false };
+      this._active.set(cliId, active);
+      let stdoutBuffer = '';
+      let stderr = '';
+      let sessionIdSent = false;
+      let spawnError = null;
+      let outputCharacters = 0;
+      let outputTruncated = false;
+
+      const emit = (event) => {
+        try {
+          onEvent(event);
+        } catch (error) {
+          console.error('CodePilot CLI event handler failed:', error);
+        }
+      };
+
+      const handleLine = (line) => {
+        if (!line.trim()) return;
+        if (line.length > 2000000) {
+          emit({ type: 'activity', text: 'Ignored a CLI output line larger than 2 MB.' });
+          return;
+        }
+        let event;
+        try {
+          event = JSON.parse(line);
+        } catch {
+          emit({ type: 'activity', text: line.slice(0, 1000) });
+          return;
+        }
+        const nextSessionId = getSessionId(cliId, event);
+        if (!sessionIdSent && nextSessionId) {
+          sessionIdSent = true;
+          emit({ type: 'session', sessionId: nextSessionId });
+        }
+        const text = getAssistantText(cliId, event);
+        if (text && outputCharacters < 100000) {
+          const visibleText = text.slice(0, 100000 - outputCharacters);
+          outputCharacters += visibleText.length;
+          emit({ type: 'text', text: visibleText });
+          if (outputCharacters >= 100000 && !outputTruncated) {
+            outputTruncated = true;
+            emit({ type: 'activity', text: 'CLI output was truncated at 100 KB.' });
+          }
+        }
+        if (event.type === 'tool_use' || event.type === 'tool_result' || event.type === 'tool') {
+          const label = event.tool_name || event.name || event.tool?.name || 'CLI tool';
+          emit({ type: 'activity', text: `${label} ${event.type === 'tool_result' ? 'finished' : 'started'}` });
+        }
+        if (event.type === 'error') {
+          const message = event.error?.message || event.message || 'The CLI reported an error.';
+          emit({ type: 'activity', text: String(message).slice(0, 1000) });
+        }
+      };
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdoutBuffer += chunk;
+        const lines = stdoutBuffer.split(/\r?\n/);
+        stdoutBuffer = lines.pop() || '';
+        for (const line of lines) handleLine(line);
+        if (stdoutBuffer.length > 2000000) {
+          stdoutBuffer = '';
+          emit({ type: 'activity', text: 'Ignored a CLI output line larger than 2 MB.' });
+        }
+      });
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        stderr = (stderr + chunk).slice(-4000);
+      });
+
+      child.on('error', (error) => {
+        spawnError = error;
+      });
+      child.on('close', (code) => {
+        if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
+        this._active.delete(cliId);
+        const result = {
+          type: 'end',
+          code,
+          stopped: active.stopped,
+          error: !active.stopped && (spawnError || code !== 0)
+            ? (spawnError
+              ? `Could not start ${definition.command}: ${spawnError.message}`
+              : stderr.trim() || `${definition.command} exited with code ${code}.`).slice(0, 4000)
+            : ''
+        };
+        emit(result);
+        resolve(result);
+      });
+
+      emit({ type: 'start' });
+      child.stdin.on('error', (error) => {
+        if (error.code !== 'EPIPE') {
+          emit({ type: 'activity', text: `Could not send prompt input: ${error.message}` });
+        }
+      });
+      child.stdin.end(definition.buildInput(prompt));
+    });
+  }
+
+  stop(cliId) {
+    const active = this._active.get(cliId);
+    if (!active) return false;
+    active.stopped = true;
+    if (process.platform === 'win32' && active.child.pid) {
+      const killer = spawn('taskkill', ['/pid', String(active.child.pid), '/t', '/f'], {
+        windowsHide: true,
+        stdio: 'ignore'
+      });
+      killer.on('error', (error) => {
+        console.error('CodePilot could not stop the CLI process tree:', error);
+        active.child.kill();
+      });
+    } else {
+      active.child.kill('SIGTERM');
+    }
+    return true;
+  }
+
+  dispose() {
+    for (const cliId of this._active.keys()) this.stop(cliId);
+  }
+}
+
+export { CliManager, buildCliInput, buildCliInvocation, getAssistantText, getSessionId };

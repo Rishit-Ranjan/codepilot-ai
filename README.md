@@ -11,6 +11,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
 ## Features
 
 - **Chat, Plan, and Agent modes** for conversational help, read-only planning, and tool-assisted work
+- **External CLI workspace** for running Claude Code and Gemini CLI in a dedicated sidebar tab
 - **Multi-role model configuration** for Chat, Autocomplete, Edit, Apply, Embed, and Rerank tasks
 - **Local and cloud model providers**, including Ollama, OpenAI, Anthropic, Gemini, OpenRouter, and OpenAI-compatible endpoints
 - **Context attachments** through `@`:
@@ -77,6 +78,17 @@ Open the project folder in VS Code, then press `F5` to launch an Extension Devel
 To include workspace context, type `@` in the composer or use the **@** button. Select context sources and start another request.
 
 To attach the active editor file without opening the context menu, use **Active file** or press `Ctrl+Enter`.
+
+## External CLI
+
+Open the **CLI** tab beside Chat to use Claude Code or Gemini CLI directly in the current workspace. Install and authenticate the CLI you want to use separately, and ensure its executable is available on `PATH`:
+
+- [Claude Code installation and authentication](https://code.claude.com/docs/en/setup)
+- [Gemini CLI installation and authentication](https://geminicli.com/docs/get-started/)
+
+The CLI tab runs the selected tool as a local process, streams its output, and resumes its session for follow-up prompts. Each CLI uses its own account, settings, and permission behavior; CodePilot does not add permission-bypass flags or mediate CLI tool approvals. Review each CLI's permissions before use. In particular, Claude Code's non-interactive mode may run project hooks and connect project-configured MCP servers without showing a workspace trust prompt.
+
+Other CLIs, including Antigravity, are not integrated yet; their command-line and streaming interfaces must be verified before they can be safely supported.
 
 ## Configure Models
 

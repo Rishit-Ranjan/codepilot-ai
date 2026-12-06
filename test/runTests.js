@@ -13,6 +13,7 @@ import { LLMClient } from '../src/llm/llmClient.js';
 import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
 import { SidebarProvider } from '../src/webview/sidebarProvider.js';
 import { ContextProviderService } from '../src/context/contextProviders.js';
+import { buildCliInput, buildCliInvocation, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
 
 function createMockSecretStorage() {
   const store = new Map();
@@ -35,6 +36,37 @@ function createMockMemento() {
 
 async function run() {
   console.log('Running CodePilot AI verification tests...');
+
+  // CLI integration argument and stream adaptation tests
+  const claudeInvocation = buildCliInvocation('claude', '');
+  assert.strictEqual(claudeInvocation.command, 'claude');
+  assert.ok(claudeInvocation.args.includes('--input-format'));
+  assert.ok(claudeInvocation.args.includes('stream-json'));
+  assert.ok(!claudeInvocation.args.includes('--dangerously-skip-permissions'));
+  const claudeSessionId = '123e4567-e89b-12d3-a456-426614174000';
+  assert.deepStrictEqual(buildCliInvocation('claude', claudeSessionId).args.slice(-2), ['--resume', claudeSessionId]);
+  const geminiInvocation = buildCliInvocation('gemini', 'session_123');
+  assert.strictEqual(geminiInvocation.command, 'gemini');
+  assert.deepStrictEqual(geminiInvocation.args.slice(-2), ['--resume', 'session_123']);
+  assert.throws(() => buildCliInvocation('unknown', ''));
+  assert.throws(() => buildCliInvocation('gemini', 'bad session; command'));
+  const promptWithShellSyntax = 'inspect this; do not run commands';
+  assert.ok(buildCliInput('claude', promptWithShellSyntax).includes(promptWithShellSyntax));
+  assert.strictEqual(buildCliInput('gemini', promptWithShellSyntax), `${promptWithShellSyntax}\n`);
+  assert.ok(!claudeInvocation.args.includes(promptWithShellSyntax));
+  assert.strictEqual(
+    getAssistantText('claude', { type: 'stream_event', event: { delta: { type: 'text_delta', text: 'Claude response' } } }),
+    'Claude response'
+  );
+  assert.strictEqual(
+    getAssistantText('gemini', { type: 'message', role: 'assistant', content: 'Gemini response' }),
+    'Gemini response'
+  );
+  assert.strictEqual(getSessionId('gemini', { type: 'init', session_id: 'session_123' }), 'session_123');
+  assert.strictEqual(
+    getSessionId('claude', { type: 'system', subtype: 'init', session_id: claudeSessionId }),
+    claudeSessionId
+  );
 
   // 1. SecretManager tests
   const mockSecrets = createMockSecretStorage();

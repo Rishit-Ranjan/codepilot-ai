@@ -2,8 +2,8 @@
   "name": "codepilot-ai-assistant",
   "type": "module",
   "displayName": "CodePilot Coder",
-  "description": "Privacy-first AI coding assistant for VS Code with encrypted SecretStorage API keys, local codebase indexing, multi-role models, Chat/Plan/Agent modes, and inline autocomplete.",
-  "version": "1.0.5",
+  "description": "Privacy-first AI coding assistant for VS Code with workspace-aware chat, agent tools, external CLI integrations, and inline autocomplete.",
+  "version": "1.0.6",
   "publisher": "codepilot-ai",
   "engines": {
     "vscode": "^1.85.0"
@@ -19,6 +19,7 @@
     "codepilot",
     "autocomplete",
     "codebase-indexing",
+    "cli",
     "agent"
   ],
   "icon": "media/codepilot-ai-icon.png",

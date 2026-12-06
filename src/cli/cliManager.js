@@ -2,6 +2,12 @@
 
 import { spawn } from 'child_process';
 
+const CLI_NAMES = {
+  claude: 'Claude Code',
+  gemini: 'Gemini CLI',
+  antigravity: 'Antigravity CLI'
+};
+
 const CLI_DEFINITIONS = {
   claude: {
     command: 'claude',
@@ -32,12 +38,31 @@ const CLI_DEFINITIONS = {
     buildInput(prompt) {
       return `${prompt}\n`;
     }
+  },
+  antigravity: {
+    command: 'agy',
+    buildArgs(sessionId, permissionMode) {
+      const args = [
+        '--input-format', 'stream-json',
+        '--output-format', 'stream-json',
+        '--mode', permissionMode === 'allowEdits' ? 'accept-edits' : 'plan'
+      ];
+      if (sessionId) args.push('--conversation', sessionId);
+      return args;
+    },
+    buildInput(prompt) {
+      return `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`;
+    }
   }
 };
 
+function getCliName(cliId) {
+  return CLI_NAMES[cliId] || 'CLI';
+}
+
 function isValidCliSessionId(cliId, sessionId) {
   if (typeof sessionId !== 'string' || sessionId.length > 128) return false;
-  return cliId === 'claude'
+  return ['claude', 'antigravity'].includes(cliId)
     ? /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sessionId)
     : /^[A-Za-z0-9_-]+$/.test(sessionId);
 }
@@ -49,13 +74,19 @@ function stripAnsiCodes(value) {
 }
 
 function formatCliError(cliId, command, spawnError, stderr, code) {
-  const cliName = cliId === 'claude' ? 'Claude Code' : 'Gemini CLI';
+  const cliName = getCliName(cliId);
   const details = stripAnsiCodes(stderr).trim().slice(-4000);
   if (
     spawnError?.code === 'ENOENT' ||
     /is not recognized as an internal or external command|command not found/i.test(details)
   ) {
     return `${cliName} was not found. Install it and ensure "${command}" is on PATH, then restart VS Code.`;
+  }
+  if (cliId === 'gemini' && /client is no longer supported for gemini code assist for individuals/i.test(details)) {
+    return `Gemini Code Assist for individuals is no longer supported by this Gemini CLI. Google directs users to Antigravity; install and authenticate Antigravity CLI (agy) to continue.\n${details}`.slice(0, 4000);
+  }
+  if (cliId === 'antigravity' && /workspace.{0,30}trust|trust.{0,30}workspace/i.test(details)) {
+    return 'Antigravity CLI needs its first-run setup and workspace trust. Run "agy" interactively in this folder once, complete setup, then retry.';
   }
   if (/not logged in|not authenticated|authentication required|unauthorized|invalid api key/i.test(details)) {
     return `${cliName} needs authentication. Sign in by running "${command}" in a terminal, then retry.\n${details}`.slice(0, 4000);
@@ -94,6 +125,14 @@ function buildCliInput(cliId, prompt) {
 }
 
 function getAssistantText(cliId, event) {
+  if (
+    cliId === 'antigravity' &&
+    event.event === 'step_update' &&
+    event.step_update?.step_type === 'agent_response' &&
+    typeof event.step_update.text_delta === 'string'
+  ) {
+    return event.step_update.text_delta;
+  }
   if (cliId === 'gemini') {
     return event.type === 'message' && event.role === 'assistant' && typeof event.content === 'string'
       ? event.content
@@ -106,6 +145,9 @@ function getAssistantText(cliId, event) {
 }
 
 function getSessionId(cliId, event) {
+  if (cliId === 'antigravity' && event.event === 'init') {
+    return event.conversation_id || event.init?.conversation_id || '';
+  }
   if (cliId === 'gemini' && event.type === 'init') {
     return event.session_id || event.sessionId || '';
   }
@@ -123,7 +165,7 @@ class CliManager {
   run({ cliId, prompt, cwd, sessionId, sessionKey, permissionMode = 'readOnly', workspaceTrusted = false, onEvent }) {
     const definition = CLI_DEFINITIONS[cliId];
     if (!definition) return Promise.reject(new Error('Select a supported CLI.'));
-    if (this._active.has(cliId)) return Promise.reject(new Error(`${cliId === 'claude' ? 'Claude Code' : 'Gemini CLI'} is already running.`));
+    if (this._active.has(cliId)) return Promise.reject(new Error(`${getCliName(cliId)} is already running.`));
     if (sessionId && !isValidCliSessionId(cliId, sessionId)) {
       return Promise.reject(new Error('The saved CLI session ID is invalid. Start a new CLI session.'));
     }
@@ -152,6 +194,7 @@ class CliManager {
       let stderr = '';
       let sessionIdSent = false;
       let spawnError = null;
+      let cliReportedError = '';
       let outputCharacters = 0;
       let outputTruncated = false;
 
@@ -195,6 +238,13 @@ class CliManager {
           const label = event.tool_name || event.name || event.tool?.name || 'CLI tool';
           emit({ type: 'activity', text: `${label} ${event.type === 'tool_result' ? 'finished' : 'started'}` });
         }
+        if (cliId === 'antigravity' && event.event === 'step_update' && event.step_update?.step_type === 'tool') {
+          const label = event.step_update.tool_name || event.step_update.tool_info?.name || 'Antigravity tool';
+          emit({ type: 'activity', text: `${label} ${event.step_update.state === 'DONE' ? 'finished' : 'started'}` });
+        }
+        if (cliId === 'antigravity' && event.event === 'result' && event.result?.status !== 'SUCCESS') {
+          cliReportedError = String(event.result?.error || `Antigravity CLI ended with status ${event.result?.status || 'unknown'}.`);
+        }
         if (event.type === 'error') {
           const message = event.error?.message || event.message || 'The CLI reported an error.';
           emit({ type: 'activity', text: String(message).slice(0, 1000) });
@@ -227,8 +277,8 @@ class CliManager {
           type: 'end',
           code,
           stopped: active.stopped,
-          error: !active.stopped && (spawnError || code !== 0)
-            ? formatCliError(cliId, definition.command, spawnError, stderr, code)
+          error: !active.stopped && (spawnError || code !== 0 || cliReportedError)
+            ? formatCliError(cliId, definition.command, spawnError, cliReportedError || stderr, code)
             : ''
         };
         emit(result);

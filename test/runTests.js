@@ -63,15 +63,40 @@ async function run() {
   assert.deepStrictEqual(geminiInvocation.args.slice(-2), ['--resume', 'session_123']);
   assert.ok(geminiInvocation.args.includes('plan'));
   assert.ok(buildCliInvocation('gemini', '', 'allowEdits').args.includes('auto_edit'));
+  const antigravitySessionId = 'c3b66b04-872b-4fbe-a3a4-058a026ef20a';
+  const antigravityInvocation = buildCliInvocation('antigravity', antigravitySessionId);
+  assert.strictEqual(antigravityInvocation.command, 'agy');
+  assert.ok(antigravityInvocation.args.includes('--input-format'));
+  assert.ok(antigravityInvocation.args.includes('--output-format'));
+  assert.ok(antigravityInvocation.args.includes('stream-json'));
+  assert.deepStrictEqual(antigravityInvocation.args.slice(-2), ['--conversation', antigravitySessionId]);
+  assert.ok(antigravityInvocation.args.includes('plan'));
+  assert.ok(buildCliInvocation('antigravity', '', 'allowEdits').args.includes('accept-edits'));
+  assert.ok(!antigravityInvocation.args.includes('--dangerously-skip-permissions'));
   assert.throws(() => buildCliInvocation('unknown', ''));
   assert.throws(() => buildCliInvocation('claude', '', 'unrestricted'));
   assert.throws(() => buildCliInvocation('gemini', 'bad session; command'));
+  assert.throws(() => buildCliInvocation('antigravity', 'bad session; command'));
+  const promptWithShellSyntax = 'inspect this; do not run commands';
+  assert.strictEqual(
+    buildCliInput('antigravity', promptWithShellSyntax),
+    `${JSON.stringify({ event: 'user', message: { content: promptWithShellSyntax } })}\n`
+  );
+  assert.match(
+    formatCliError(
+      'gemini',
+      'gemini',
+      null,
+      'This client is no longer supported for Gemini Code Assist for individuals.',
+      1
+    ),
+    /Antigravity CLI/
+  );
   const authError = formatCliError('gemini', 'gemini', null, '\u001b[31mNot logged in\u001b[0m', 1);
   assert.match(authError, /needs authentication/);
   assert.ok(!authError.includes('\u001b'));
   assert.match(formatCliError('gemini', 'gemini', null, 'gemini is not recognized as an internal or external command', 1), /was not found/);
   assert.match(formatCliError('gemini', 'gemini', null, 'Session not found', 1), /Start a new CLI chat/);
-  const promptWithShellSyntax = 'inspect this; do not run commands';
   assert.ok(buildCliInput('claude', promptWithShellSyntax).includes(promptWithShellSyntax));
   assert.strictEqual(buildCliInput('gemini', promptWithShellSyntax), `${promptWithShellSyntax}\n`);
   assert.ok(!claudeInvocation.args.includes(promptWithShellSyntax));
@@ -83,7 +108,18 @@ async function run() {
     getAssistantText('gemini', { type: 'message', role: 'assistant', content: 'Gemini response' }),
     'Gemini response'
   );
+  assert.strictEqual(
+    getAssistantText('antigravity', {
+      event: 'step_update',
+      step_update: { step_type: 'agent_response', text_delta: 'Antigravity response' }
+    }),
+    'Antigravity response'
+  );
   assert.strictEqual(getSessionId('gemini', { type: 'init', session_id: 'session_123' }), 'session_123');
+  assert.strictEqual(
+    getSessionId('antigravity', { event: 'init', conversation_id: antigravitySessionId }),
+    antigravitySessionId
+  );
   assert.strictEqual(
     getSessionId('claude', { type: 'system', subtype: 'init', session_id: claudeSessionId }),
     claudeSessionId
@@ -150,15 +186,22 @@ async function run() {
   await cliSessions.setCliSessionId(firstCliSession.id, 'claude', claudeSessionId);
   await cliSessions.finishTurn(firstCliSession.id, 'claude', assistantMessageId, 'Here is a diff.');
   const secondCliSession = await cliSessions.createSession('claude', 'allowEdits');
+  const antigravityHistory = await cliSessions.createSession('antigravity');
+  const antigravityTurn = await cliSessions.beginTurn('antigravity', antigravityHistory.id, 'Inspect this repo.', 'readOnly');
+  await cliSessions.setCliSessionId(antigravityHistory.id, 'antigravity', antigravitySessionId);
+  await cliSessions.finishTurn(antigravityHistory.id, 'antigravity', antigravityTurn.assistantMessageId, 'Repository summary.');
   assert.notStrictEqual(firstCliSession.id, secondCliSession.id);
   assert.strictEqual(cliSessions.getResumeId(firstCliSession.id, 'claude'), claudeSessionId);
   assert.strictEqual(cliSessions.getResumeId(firstCliSession.id, 'gemini'), '');
   assert.strictEqual((await cliSessions.getUiState()).claude.sessions.length, 1);
+  assert.strictEqual((await cliSessions.getUiState()).antigravity.sessions.length, 1);
   assert.strictEqual((await cliSessions.switchSession('claude', firstCliSession.id)).title, 'Suggest a safe change');
   assert.strictEqual(await cliSessions.deleteSession('claude', firstCliSession.id), true);
   assert.strictEqual(cliSessions.getSession(firstCliSession.id, 'claude'), null);
   const restoredCliSessions = new CliSessionManager(cliSessionStorage);
   assert.strictEqual((await restoredCliSessions.getActiveSession('claude')).id, secondCliSession.id);
+  assert.strictEqual((await restoredCliSessions.getActiveSession('antigravity')).id, antigravityHistory.id);
+  assert.strictEqual(restoredCliSessions.getResumeId(antigravityHistory.id, 'antigravity'), antigravitySessionId);
 
   // 1. SecretManager tests
   const mockSecrets = createMockSecretStorage();

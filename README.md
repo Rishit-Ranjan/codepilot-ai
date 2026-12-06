@@ -11,7 +11,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
 ## Features
 
 - **Chat, Plan, and Agent modes** for conversational help, read-only planning, and tool-assisted work
-- **External CLI workspace** for running Claude Code and Gemini CLI in a dedicated sidebar tab
+- **External CLI workspace** for running Claude Code, Gemini CLI, and Antigravity CLI in a dedicated sidebar tab
 - **Multi-role model configuration** for Chat, Autocomplete, Edit, Apply, Embed, and Rerank tasks
 - **Local and cloud model providers**, including Ollama, OpenAI, Anthropic, Gemini, OpenRouter, and OpenAI-compatible endpoints
 - **Context attachments** through `@`:
@@ -81,18 +81,21 @@ To attach the active editor file without opening the context menu, use **Active 
 
 ## External CLI
 
-Open the **CLI** tab beside Chat to use Claude Code or Gemini CLI directly in the current workspace. Install and authenticate the CLI you want to use separately, and ensure its executable is available on `PATH`:
+Open the **CLI** tab beside Chat to use Claude Code, Gemini CLI, or Antigravity CLI directly in the current workspace. Install and authenticate the CLI you want to use separately, and ensure its executable is available on `PATH`:
 
 - [Claude Code installation and authentication](https://code.claude.com/docs/en/setup)
 - [Gemini CLI installation and authentication](https://geminicli.com/docs/get-started/)
+- [Antigravity CLI installation and documentation](https://antigravity.google/docs/getting-started/?tab=cli)
 
 The CLI tab runs the selected tool as a local process, streams its output, and resumes its session for follow-up prompts. **Read-only suggestions** is the default: it uses the CLI's plan mode; Claude Code additionally restricts built-in tools to `Read`, `Glob`, and `Grep`, and skips configured MCP servers. **Allow edits** uses the CLI's documented edit-approval mode, which can apply file edits automatically. Neither option is a security sandbox: review configured hooks and extensions, which may have independent side effects. CodePilot does not add flags that approve every tool or command.
 
 For Gemini CLI headless runs, CodePilot requests VS Code workspace trust if needed and passes `--skip-trust` only after VS Code reports the workspace as trusted. If trust is declined, Gemini CLI is not started.
 
+Antigravity CLI must complete its first-run interactive setup, including sign-in and workspace trust, before CodePilot can use its headless interface.
+
 Use the history button in the CLI tab to switch between saved CLI conversations or delete a CodePilot history entry. Deleting an entry removes CodePilot's transcript and resume link, but does not erase the CLI's own local session history.
 
-Other CLIs, including Antigravity, are not integrated yet; their command-line and streaming interfaces must be verified before they can be safely supported.
+Other CLIs are not integrated yet; their command-line and streaming interfaces must be verified before they can be safely supported.
 
 ## Configure Models
 

@@ -3,7 +3,7 @@
 import { isValidCliSessionId } from './cliManager.js';
 
 const CLI_SESSIONS_KEY = 'codepilot.cliSessions.v1';
-const CLI_IDS = ['claude', 'gemini'];
+const CLI_IDS = ['claude', 'gemini', 'antigravity'];
 const MAX_SESSIONS = 40;
 const MAX_MESSAGES_PER_SESSION = 30;
 const MAX_MESSAGE_LENGTH = 100000;

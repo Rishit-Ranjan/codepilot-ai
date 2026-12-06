@@ -68,9 +68,15 @@
   const cliStopButton = document.getElementById('btn-cli-stop');
   const cliNewButton = document.getElementById('btn-cli-new');
   let lastMainView = 'chat';
+  const cliIds = ['claude', 'gemini', 'antigravity'];
+  const cliLabels = {
+    claude: 'Claude Code',
+    gemini: 'Gemini CLI',
+    antigravity: 'Antigravity CLI'
+  };
   const savedCliState = vscode.getState()?.cliState || {};
   const cliState = {
-    selected: ['claude', 'gemini'].includes(savedCliState.selected) ? savedCliState.selected : 'claude',
+    selected: cliIds.includes(savedCliState.selected) ? savedCliState.selected : 'claude',
     permissionModes: savedCliState.permissionModes && typeof savedCliState.permissionModes === 'object'
       ? savedCliState.permissionModes
       : {},
@@ -162,7 +168,7 @@
 
   function renderCliHistory() {
     const sessions = getCliProviderState().sessions || [];
-    historyTitle.textContent = `${cliState.selected === 'claude' ? 'Claude Code' : 'Gemini CLI'} History`;
+    historyTitle.textContent = `${cliLabels[cliState.selected]} History`;
     historyNote.textContent = "Deleting removes the saved entry from CodePilot only; the CLI's own history is unchanged.";
     historyNote.classList.remove('hidden');
     historyList.innerHTML = sessions.length
@@ -170,7 +176,7 @@
         <div class="cp-card-row" style="padding:4px 6px;">
           <button class="cp-menu-item ${session.id === getCliConversation()?.id ? 'active' : ''}" data-cli-switch-session="${escapeHtml(session.id)}">
             <span>${escapeHtml(session.title)}</span>
-            <span class="cp-muted">${session.messageCount} msgs · ${cliState.selected === 'claude' ? 'Claude Code' : 'Gemini CLI'}</span>
+            <span class="cp-muted">${session.messageCount} msgs · ${cliLabels[cliState.selected]}</span>
           </button>
           <button class="cp-icon-btn" data-cli-delete-session="${escapeHtml(session.id)}" title="Delete CLI session" aria-label="Delete CLI session">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
@@ -208,7 +214,7 @@
 
   function updateCliSessions(state, historyMigrated = false) {
     cliSessionsState = state && typeof state === 'object' ? state : {};
-    for (const cliId of ['claude', 'gemini']) {
+    for (const cliId of cliIds) {
       const session = cliSessionsState[cliId]?.activeSession;
       if (session?.permissionMode) cliState.permissionModes[cliId] = session.permissionMode;
     }

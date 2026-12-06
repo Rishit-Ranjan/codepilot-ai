@@ -461,6 +461,7 @@ class SidebarProvider {
         prompt,
         cwd: workspaceRoot,
         sessionId: msg.sessionId || '',
+        permissionMode: msg.permissionMode,
         onEvent: (event) => this.postMessage({
           ...event,
           type: 'cliEvent',

@@ -208,10 +208,15 @@
           <option value="claude">Claude Code</option>
           <option value="gemini">Gemini CLI</option>
         </select>
+        <label for="cli-permission-mode">Permissions</label>
+        <select id="cli-permission-mode" class="cp-input" title="Choose whether the CLI may apply file edits">
+          <option value="readOnly">Read-only suggestions</option>
+          <option value="allowEdits">Allow edits</option>
+        </select>
         <button id="btn-cli-new" class="cp-secondary-btn" type="button" title="Start a new CLI conversation">New</button>
       </div>
       <div class="cp-cli-notice">
-        Runs the selected CLI on your computer in the open workspace. Its own authentication and permission settings apply; CodePilot does not bypass CLI approvals. Claude Code headless sessions may run project hooks and connect configured MCP servers without a workspace trust prompt.
+        Read-only suggestions use each CLI's plan mode. Claude also restricts built-in tools to Read, Glob, and Grep and skips configured MCP servers. Allow edits enables the CLI's edit-approval mode. Hooks and other extensions can still have side effects; this is not a sandbox.
       </div>
       <div id="cli-status" class="cp-cli-status" role="status" aria-live="polite">Ready</div>
       <div id="cli-messages" class="cp-cli-messages" role="log" aria-live="polite"></div>

@@ -58,6 +58,7 @@
   const chatMessagesEl = document.getElementById('chat-messages');
   const settingsContentEl = document.getElementById('settings-content');
   const cliProvider = document.getElementById('cli-provider');
+  const cliPermissionMode = document.getElementById('cli-permission-mode');
   const cliMessagesEl = document.getElementById('cli-messages');
   const cliInput = document.getElementById('cli-input');
   const cliStatus = document.getElementById('cli-status');
@@ -75,6 +76,9 @@
       conversation.busy = false;
       conversation.runId = '';
       conversation.status = 'The previous CLI process was interrupted.';
+    }
+    if (conversation && !['readOnly', 'allowEdits'].includes(conversation.permissionMode)) {
+      conversation.permissionMode = 'readOnly';
     }
   }
 
@@ -149,7 +153,8 @@
         messages: [],
         busy: false,
         status: 'Ready',
-        runId: ''
+        runId: '',
+        permissionMode: 'readOnly'
       };
     }
     return cliState.sessions[cliId];
@@ -162,6 +167,7 @@
   function renderCliConversation() {
     const conversation = getCliConversation();
     cliProvider.value = cliState.selected;
+    cliPermissionMode.value = conversation.permissionMode;
     cliMessagesEl.replaceChildren();
     for (const message of conversation.messages) {
       const item = document.createElement('article');
@@ -178,6 +184,7 @@
     cliInput.disabled = conversation.busy;
     cliStopButton.classList.toggle('hidden', !conversation.busy);
     cliNewButton.disabled = conversation.busy;
+    cliPermissionMode.disabled = conversation.busy;
     if (viewCli.classList.contains('active')) {
       cliMessagesEl.scrollTop = cliMessagesEl.scrollHeight;
     }
@@ -240,6 +247,14 @@
     saveCliState();
     renderCliConversation();
   });
+  cliPermissionMode.addEventListener('change', () => {
+    const conversation = getCliConversation();
+    conversation.permissionMode = ['readOnly', 'allowEdits'].includes(cliPermissionMode.value)
+      ? cliPermissionMode.value
+      : 'readOnly';
+    saveCliState();
+    renderCliConversation();
+  });
   document.getElementById('cli-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const conversation = getCliConversation();
@@ -259,6 +274,7 @@
       cliId: cliState.selected,
       prompt,
       sessionId: conversation.sessionId,
+      permissionMode: conversation.permissionMode,
       correlationId
     });
   });
@@ -279,7 +295,8 @@
       messages: [],
       busy: false,
       status: 'New conversation',
-      runId: ''
+      runId: '',
+      permissionMode: conversation.permissionMode
     };
     saveCliState();
     renderCliConversation();

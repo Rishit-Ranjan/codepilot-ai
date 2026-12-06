@@ -5,8 +5,12 @@ import { spawn } from 'child_process';
 const CLI_DEFINITIONS = {
   claude: {
     command: 'claude',
-    buildArgs(sessionId) {
+    buildArgs(sessionId, permissionMode) {
       const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'];
+      args.push('--permission-mode', permissionMode === 'allowEdits' ? 'acceptEdits' : 'plan');
+      if (permissionMode === 'readOnly') {
+        args.push('--tools', 'Read,Glob,Grep', '--strict-mcp-config');
+      }
       if (sessionId) args.push('--resume', sessionId);
       return args;
     },
@@ -16,8 +20,9 @@ const CLI_DEFINITIONS = {
   },
   gemini: {
     command: 'gemini',
-    buildArgs(sessionId) {
+    buildArgs(sessionId, permissionMode) {
       const args = ['--prompt', '', '--output-format', 'stream-json'];
+      args.push('--approval-mode', permissionMode === 'allowEdits' ? 'auto_edit' : 'plan');
       if (sessionId) args.push('--resume', sessionId);
       return args;
     },
@@ -34,13 +39,19 @@ function isValidSessionId(cliId, sessionId) {
     : /^[A-Za-z0-9_-]+$/.test(sessionId);
 }
 
-function buildCliInvocation(cliId, sessionId) {
+function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly') {
   const definition = CLI_DEFINITIONS[cliId];
   if (!definition) throw new Error('Select a supported CLI.');
+  if (!['readOnly', 'allowEdits'].includes(permissionMode)) {
+    throw new Error('Select a supported CLI permission mode.');
+  }
   if (sessionId && !isValidSessionId(cliId, sessionId)) {
     throw new Error('The saved CLI session ID is invalid. Start a new CLI session.');
   }
-  return { command: definition.command, args: definition.buildArgs(sessionId || '') };
+  return {
+    command: definition.command,
+    args: definition.buildArgs(sessionId || '', permissionMode)
+  };
 }
 
 function buildCliInput(cliId, prompt) {
@@ -76,7 +87,7 @@ class CliManager {
     this._active = new Map();
   }
 
-  run({ cliId, prompt, cwd, sessionId, onEvent }) {
+  run({ cliId, prompt, cwd, sessionId, permissionMode = 'readOnly', onEvent }) {
     const definition = CLI_DEFINITIONS[cliId];
     if (!definition) return Promise.reject(new Error('Select a supported CLI.'));
     if (this._active.has(cliId)) return Promise.reject(new Error(`${cliId === 'claude' ? 'Claude Code' : 'Gemini CLI'} is already running.`));
@@ -86,7 +97,7 @@ class CliManager {
     if (!cwd) return Promise.reject(new Error('Open a workspace folder before starting a CLI session.'));
     if (typeof prompt !== 'string' || !prompt.trim()) return Promise.reject(new Error('Enter a prompt first.'));
 
-    const { command, args } = buildCliInvocation(cliId, sessionId);
+    const { command, args } = buildCliInvocation(cliId, sessionId, permissionMode);
     return new Promise((resolve, reject) => {
       let child;
       try {

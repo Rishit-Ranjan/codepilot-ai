@@ -86,7 +86,7 @@ Open the **CLI** tab beside Chat to use Claude Code or Gemini CLI directly in th
 - [Claude Code installation and authentication](https://code.claude.com/docs/en/setup)
 - [Gemini CLI installation and authentication](https://geminicli.com/docs/get-started/)
 
-The CLI tab runs the selected tool as a local process, streams its output, and resumes its session for follow-up prompts. Each CLI uses its own account, settings, and permission behavior; CodePilot does not add permission-bypass flags or mediate CLI tool approvals. Review each CLI's permissions before use. In particular, Claude Code's non-interactive mode may run project hooks and connect project-configured MCP servers without showing a workspace trust prompt.
+The CLI tab runs the selected tool as a local process, streams its output, and resumes its session for follow-up prompts. **Read-only suggestions** is the default: it uses the CLI's plan mode; Claude Code additionally restricts built-in tools to `Read`, `Glob`, and `Grep`, and skips configured MCP servers. **Allow edits** uses the CLI's documented edit-approval mode, which can apply file edits automatically. Neither option is a security sandbox: review configured hooks and extensions, which may have independent side effects. CodePilot does not add flags that approve every tool or command.
 
 Other CLIs, including Antigravity, are not integrated yet; their command-line and streaming interfaces must be verified before they can be safely supported.
 

@@ -21,7 +21,8 @@ const CLI_DEFINITIONS = {
   gemini: {
     command: 'gemini',
     buildArgs(sessionId, permissionMode) {
-      const args = ['--prompt', '', '--output-format', 'stream-json'];
+      // Gemini requires a non-empty prompt to enter headless mode; the real prompt arrives on stdin.
+      const args = ['--prompt', ' ', '--output-format', 'stream-json'];
       args.push('--approval-mode', permissionMode === 'allowEdits' ? 'auto_edit' : 'plan');
       if (sessionId) args.push('--resume', sessionId);
       return args;

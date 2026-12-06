@@ -54,6 +54,7 @@ async function run() {
   assert.deepStrictEqual(buildCliInvocation('claude', claudeSessionId).args.slice(-2), ['--resume', claudeSessionId]);
   const geminiInvocation = buildCliInvocation('gemini', 'session_123');
   assert.strictEqual(geminiInvocation.command, 'gemini');
+  assert.deepStrictEqual(geminiInvocation.args.slice(0, 2), ['--prompt', ' ']);
   assert.deepStrictEqual(geminiInvocation.args.slice(-2), ['--resume', 'session_123']);
   assert.ok(geminiInvocation.args.includes('plan'));
   assert.ok(buildCliInvocation('gemini', '', 'allowEdits').args.includes('auto_edit'));

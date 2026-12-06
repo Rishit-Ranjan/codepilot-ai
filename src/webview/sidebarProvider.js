@@ -513,6 +513,7 @@ class SidebarProvider {
         sessionId: this._cliSessions.getResumeId(session.id, cliId),
         sessionKey: session.id,
         permissionMode,
+        workspaceTrusted: this._vscode.workspace.isTrusted === true,
         onEvent: (event) => {
           if (event.type === 'text') responseText += event.text;
           if (event.type === 'session') {

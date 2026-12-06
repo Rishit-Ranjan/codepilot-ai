@@ -20,10 +20,12 @@ const CLI_DEFINITIONS = {
   },
   gemini: {
     command: 'gemini',
-    buildArgs(sessionId, permissionMode) {
-      // Gemini requires a non-empty prompt to enter headless mode; the real prompt arrives on stdin.
-      const args = ['--prompt', ' ', '--output-format', 'stream-json'];
+    buildArgs(sessionId, permissionMode, workspaceTrusted) {
+      // cmd.exe drops a whitespace-only argument unless it is explicitly quoted.
+      const headlessPrompt = process.platform === 'win32' ? '" "' : ' ';
+      const args = ['--prompt', headlessPrompt, '--output-format', 'stream-json'];
       args.push('--approval-mode', permissionMode === 'allowEdits' ? 'auto_edit' : 'plan');
+      if (workspaceTrusted) args.push('--skip-trust');
       if (sessionId) args.push('--resume', sessionId);
       return args;
     },
@@ -40,7 +42,7 @@ function isValidCliSessionId(cliId, sessionId) {
     : /^[A-Za-z0-9_-]+$/.test(sessionId);
 }
 
-function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly') {
+function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly', workspaceTrusted = false) {
   const definition = CLI_DEFINITIONS[cliId];
   if (!definition) throw new Error('Select a supported CLI.');
   if (!['readOnly', 'allowEdits'].includes(permissionMode)) {
@@ -51,7 +53,7 @@ function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly') {
   }
   return {
     command: definition.command,
-    args: definition.buildArgs(sessionId || '', permissionMode)
+    args: definition.buildArgs(sessionId || '', permissionMode, workspaceTrusted)
   };
 }
 
@@ -88,7 +90,7 @@ class CliManager {
     this._active = new Map();
   }
 
-  run({ cliId, prompt, cwd, sessionId, sessionKey, permissionMode = 'readOnly', onEvent }) {
+  run({ cliId, prompt, cwd, sessionId, sessionKey, permissionMode = 'readOnly', workspaceTrusted = false, onEvent }) {
     const definition = CLI_DEFINITIONS[cliId];
     if (!definition) return Promise.reject(new Error('Select a supported CLI.'));
     if (this._active.has(cliId)) return Promise.reject(new Error(`${cliId === 'claude' ? 'Claude Code' : 'Gemini CLI'} is already running.`));
@@ -98,7 +100,7 @@ class CliManager {
     if (!cwd) return Promise.reject(new Error('Open a workspace folder before starting a CLI session.'));
     if (typeof prompt !== 'string' || !prompt.trim()) return Promise.reject(new Error('Enter a prompt first.'));
 
-    const { command, args } = buildCliInvocation(cliId, sessionId, permissionMode);
+    const { command, args } = buildCliInvocation(cliId, sessionId, permissionMode, workspaceTrusted);
     return new Promise((resolve, reject) => {
       let child;
       try {

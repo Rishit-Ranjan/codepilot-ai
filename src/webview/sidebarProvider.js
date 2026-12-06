@@ -480,10 +480,25 @@ class SidebarProvider {
     }
   }
 
+  async _ensureGeminiWorkspaceTrusted() {
+    const workspace = this._vscode.workspace;
+    if (workspace.isTrusted === true) return true;
+    if (typeof workspace.requestWorkspaceTrust !== 'function') {
+      throw new Error('Gemini CLI requires a trusted workspace. Use VS Code Manage Workspace Trust and try again.');
+    }
+
+    const trustGranted = await workspace.requestWorkspaceTrust({ modal: true });
+    if (trustGranted !== true && workspace.isTrusted !== true) {
+      throw new Error('Gemini CLI was not started because workspace trust was declined. Trust this folder in VS Code and try again.');
+    }
+    return true;
+  }
+
   async _runCliMessage(msg) {
     const cliId = msg.cliId;
     const prompt = typeof msg.prompt === 'string' ? msg.prompt.trim() : '';
     const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+    let workspaceTrusted = this._vscode.workspace.isTrusted === true;
     let session;
     let assistantMessageId;
     let responseText = '';
@@ -493,6 +508,9 @@ class SidebarProvider {
       if (!this._cli || !this._cliSessions) throw new Error('CLI integrations are unavailable.');
       if (!prompt) throw new Error('Enter a prompt first.');
       if (!workspaceRoot) throw new Error('Open a workspace folder before starting a CLI session.');
+      if (cliId === 'gemini' && !workspaceTrusted) {
+        workspaceTrusted = await this._ensureGeminiWorkspaceTrusted();
+      }
 
       session = msg.sessionId
         ? this._cliSessions.getSession(msg.sessionId, cliId)
@@ -513,7 +531,7 @@ class SidebarProvider {
         sessionId: this._cliSessions.getResumeId(session.id, cliId),
         sessionKey: session.id,
         permissionMode,
-        workspaceTrusted: this._vscode.workspace.isTrusted === true,
+        workspaceTrusted,
         onEvent: (event) => {
           if (event.type === 'text') responseText += event.text;
           if (event.type === 'session') {

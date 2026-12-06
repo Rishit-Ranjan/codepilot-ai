@@ -88,7 +88,7 @@ Open the **CLI** tab beside Chat to use Claude Code or Gemini CLI directly in th
 
 The CLI tab runs the selected tool as a local process, streams its output, and resumes its session for follow-up prompts. **Read-only suggestions** is the default: it uses the CLI's plan mode; Claude Code additionally restricts built-in tools to `Read`, `Glob`, and `Grep`, and skips configured MCP servers. **Allow edits** uses the CLI's documented edit-approval mode, which can apply file edits automatically. Neither option is a security sandbox: review configured hooks and extensions, which may have independent side effects. CodePilot does not add flags that approve every tool or command.
 
-For Gemini CLI headless runs, CodePilot passes `--skip-trust` only when VS Code reports the workspace as trusted. If VS Code marks the workspace untrusted, trust it in VS Code before running Gemini CLI.
+For Gemini CLI headless runs, CodePilot requests VS Code workspace trust if needed and passes `--skip-trust` only after VS Code reports the workspace as trusted. If trust is declined, Gemini CLI is not started.
 
 Use the history button in the CLI tab to switch between saved CLI conversations or delete a CodePilot history entry. Deleting an entry removes CodePilot's transcript and resume link, but does not erase the CLI's own local session history.
 

@@ -13,7 +13,7 @@ import { LLMClient } from '../src/llm/llmClient.js';
 import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
 import { SidebarProvider } from '../src/webview/sidebarProvider.js';
 import { ContextProviderService } from '../src/context/contextProviders.js';
-import { buildCliInput, buildCliInvocation, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
+import { buildCliInput, buildCliInvocation, formatCliError, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
 import { CliSessionManager } from '../src/cli/cliSessionManager.js';
 
 function createMockSecretStorage() {
@@ -66,6 +66,11 @@ async function run() {
   assert.throws(() => buildCliInvocation('unknown', ''));
   assert.throws(() => buildCliInvocation('claude', '', 'unrestricted'));
   assert.throws(() => buildCliInvocation('gemini', 'bad session; command'));
+  const authError = formatCliError('gemini', 'gemini', null, '\u001b[31mNot logged in\u001b[0m', 1);
+  assert.match(authError, /needs authentication/);
+  assert.ok(!authError.includes('\u001b'));
+  assert.match(formatCliError('gemini', 'gemini', null, 'gemini is not recognized as an internal or external command', 1), /was not found/);
+  assert.match(formatCliError('gemini', 'gemini', null, 'Session not found', 1), /Start a new CLI chat/);
   const promptWithShellSyntax = 'inspect this; do not run commands';
   assert.ok(buildCliInput('claude', promptWithShellSyntax).includes(promptWithShellSyntax));
   assert.strictEqual(buildCliInput('gemini', promptWithShellSyntax), `${promptWithShellSyntax}\n`);
@@ -83,6 +88,56 @@ async function run() {
     getSessionId('claude', { type: 'system', subtype: 'init', session_id: claudeSessionId }),
     claudeSessionId
   );
+  const trustedWorkspace = {
+    isTrusted: false,
+    async requestWorkspaceTrust(options) {
+      assert.deepStrictEqual(options, { modal: true });
+      this.isTrusted = true;
+      return true;
+    }
+  };
+  assert.strictEqual(
+    await SidebarProvider.prototype._ensureGeminiWorkspaceTrusted.call({ _vscode: { workspace: trustedWorkspace } }),
+    true
+  );
+  assert.strictEqual(trustedWorkspace.isTrusted, true);
+  assert.strictEqual(
+    await SidebarProvider.prototype._ensureGeminiWorkspaceTrusted.call({
+      _vscode: { workspace: { isTrusted: true, requestWorkspaceTrust() { throw new Error('Already trusted.'); } } }
+    }),
+    true
+  );
+  await assert.rejects(
+    SidebarProvider.prototype._ensureGeminiWorkspaceTrusted.call({
+      _vscode: { workspace: { isTrusted: false, async requestWorkspaceTrust() { return false; } } }
+    }),
+    /workspace trust was declined/
+  );
+  await assert.rejects(
+    SidebarProvider.prototype._ensureGeminiWorkspaceTrusted.call({
+      _vscode: { workspace: { isTrusted: false } }
+    }),
+    /Manage Workspace Trust/
+  );
+  let deniedTrustCliRuns = 0;
+  let deniedTrustSessionLookups = 0;
+  const deniedTrustProvider = new SidebarProvider({
+    workspace: {
+      workspaceFolders: [{ uri: { fsPath: 'C:\\workspace' } }],
+      isTrusted: false,
+      async requestWorkspaceTrust() { return false; }
+    }
+  }, {}, {
+    cliManager: { run() { deniedTrustCliRuns += 1; } },
+    cliSessionManager: { async getActiveSession() { deniedTrustSessionLookups += 1; } }
+  });
+  const deniedTrustMessages = [];
+  deniedTrustProvider.postMessage = (message) => deniedTrustMessages.push(message);
+  await deniedTrustProvider._runCliMessage({ cliId: 'gemini', prompt: 'hi', correlationId: 'trust-denied' });
+  assert.strictEqual(deniedTrustCliRuns, 0);
+  assert.strictEqual(deniedTrustSessionLookups, 0);
+  assert.match(deniedTrustMessages[0].message, /workspace trust was declined/);
+
   const cliSessionStorage = createMockMemento();
   const cliSessions = new CliSessionManager(cliSessionStorage);
   const firstCliSession = await cliSessions.createSession('claude', 'readOnly');

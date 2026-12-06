@@ -42,6 +42,36 @@ function isValidCliSessionId(cliId, sessionId) {
     : /^[A-Za-z0-9_-]+$/.test(sessionId);
 }
 
+function stripAnsiCodes(value) {
+  return String(value || '')
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '');
+}
+
+function formatCliError(cliId, command, spawnError, stderr, code) {
+  const cliName = cliId === 'claude' ? 'Claude Code' : 'Gemini CLI';
+  const details = stripAnsiCodes(stderr).trim().slice(-4000);
+  if (
+    spawnError?.code === 'ENOENT' ||
+    /is not recognized as an internal or external command|command not found/i.test(details)
+  ) {
+    return `${cliName} was not found. Install it and ensure "${command}" is on PATH, then restart VS Code.`;
+  }
+  if (/not logged in|not authenticated|authentication required|unauthorized|invalid api key/i.test(details)) {
+    return `${cliName} needs authentication. Sign in by running "${command}" in a terminal, then retry.\n${details}`.slice(0, 4000);
+  }
+  if (
+    /(?:session.{0,30}(?:not found|expired|invalid)|(?:not found|expired|invalid).{0,30}session|cannot resume|failed to resume)/i.test(details)
+  ) {
+    return `The saved ${cliName} session could not be resumed. Start a new CLI chat and retry.\n${details}`.slice(0, 4000);
+  }
+  if (/unknown (?:option|argument)|unrecognized (?:option|argument)|invalid (?:option|argument)/i.test(details)) {
+    return `The installed ${cliName} version may not support the required options. Update it and retry.\n${details}`.slice(0, 4000);
+  }
+  if (spawnError) return `Could not start ${cliName}: ${stripAnsiCodes(spawnError.message).trim()}`.slice(0, 4000);
+  return details || `${command} exited with code ${code}.`;
+}
+
 function buildCliInvocation(cliId, sessionId, permissionMode = 'readOnly', workspaceTrusted = false) {
   const definition = CLI_DEFINITIONS[cliId];
   if (!definition) throw new Error('Select a supported CLI.');
@@ -198,9 +228,7 @@ class CliManager {
           code,
           stopped: active.stopped,
           error: !active.stopped && (spawnError || code !== 0)
-            ? (spawnError
-              ? `Could not start ${definition.command}: ${spawnError.message}`
-              : stderr.trim() || `${definition.command} exited with code ${code}.`).slice(0, 4000)
+            ? formatCliError(cliId, definition.command, spawnError, stderr, code)
             : ''
         };
         emit(result);
@@ -250,6 +278,7 @@ export {
   CliManager,
   buildCliInput,
   buildCliInvocation,
+  formatCliError,
   getAssistantText,
   getSessionId,
   isValidCliSessionId

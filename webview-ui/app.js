@@ -15,6 +15,7 @@
   let streamingText = '';
   let activeSearchProvider = null;
   let contextSearchRequestId = 0;
+  let selectedContextMenuIndex = -1;
   let toastTimeout = null;
   let inlineMentionActive = false;
   let inlineMentionStart = -1;
@@ -122,6 +123,7 @@
     menuSkills.classList.add('hidden');
     menuContext.classList.add('hidden');
     activeSearchProvider = null;
+    selectedContextMenuIndex = -1;
     contextSearchRequestId++;
     contextMenuHeader.classList.add('hidden');
   }
@@ -705,12 +707,14 @@
     contextMenuHeader.classList.add('hidden');
     renderContextProvidersRoot('');
     menuContext.classList.remove('hidden');
+    setContextMenuSelection(0, true);
   }
 
   function closeContextMenu() {
     inlineMentionActive = false;
     inlineMentionStart = -1;
     activeSearchProvider = null;
+    selectedContextMenuIndex = -1;
     contextSearchRequestId++;
     contextMenuHeader.classList.add('hidden');
     menuContext.classList.add('hidden');
@@ -718,8 +722,53 @@
 
   function searchContextProvider(providerId, query) {
     const requestId = ++contextSearchRequestId;
+    selectedContextMenuIndex = -1;
     contextMenuList.innerHTML = '<div class="cp-muted" style="padding:8px;">Searching...</div>';
     vscode.postMessage({ type: 'searchContextProvider', providerId, query, requestId });
+  }
+
+  function getContextMenuItems() {
+    return Array.from(
+      contextMenuList.querySelectorAll(
+        'button.cp-menu-item[data-provider], button.cp-menu-item[data-pick-item]'
+      )
+    );
+  }
+
+  function setContextMenuSelection(index, focusItem = false) {
+    const items = getContextMenuItems();
+    selectedContextMenuIndex = index >= 0 && index < items.length ? index : -1;
+    items.forEach((item, itemIndex) => {
+      item.classList.toggle('active', itemIndex === selectedContextMenuIndex);
+    });
+
+    if (selectedContextMenuIndex >= 0) {
+      const selectedItem = items[selectedContextMenuIndex];
+      selectedItem.scrollIntoView({ block: 'nearest' });
+      if (focusItem) selectedItem.focus();
+    }
+  }
+
+  function moveContextMenuSelection(direction, focusItem = false) {
+    const items = getContextMenuItems();
+    if (items.length === 0) return false;
+
+    let nextIndex;
+    if (selectedContextMenuIndex < 0) {
+      nextIndex = direction > 0 ? 0 : items.length - 1;
+    } else {
+      nextIndex = (selectedContextMenuIndex + direction + items.length) % items.length;
+    }
+    setContextMenuSelection(nextIndex, focusItem);
+    return true;
+  }
+
+  function activateContextMenuSelection() {
+    const items = getContextMenuItems();
+    if (items.length === 0) return false;
+    const selectedItem = items[selectedContextMenuIndex] || items[0];
+    selectedItem.click();
+    return true;
   }
 
   function clearContextTrigger() {
@@ -758,15 +807,32 @@
       searchContextProvider(activeSearchProvider, contextSearchInput.value);
     }
   });
-  contextSearchInput.addEventListener('keydown', (event) => {
+  menuContext.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       closeContextMenu();
       chatInput.focus();
+      return;
+    }
+
+    const isSearchInput = event.target === contextSearchInput;
+    const isMenuItem = contextMenuList.contains(event.target);
+    if (!isSearchInput && !isMenuItem) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveContextMenuSelection(
+        event.key === 'ArrowDown' ? 1 : -1,
+        isMenuItem
+      );
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      activateContextMenuSelection();
     }
   });
 
   function renderContextProvidersRoot(filterQuery = '') {
+    selectedContextMenuIndex = -1;
     const q = String(filterQuery || '').trim().toLowerCase();
     const allProviders = appState?.contextProviders || [];
     const providers = allProviders.filter((p) => {
@@ -915,11 +981,16 @@
   chatInput.addEventListener('keydown', (e) => {
     const inlineMenuOpen = !menuContext.classList.contains('hidden') && !activeSearchProvider;
 
-    if (inlineMenuOpen && (e.key === 'Enter' || e.key === 'Tab')) {
-      const firstItem = contextMenuList.querySelector('button.cp-menu-item[data-provider]');
-      if (firstItem) {
+    if (inlineMenuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      if (moveContextMenuSelection(e.key === 'ArrowDown' ? 1 : -1)) {
         e.preventDefault();
-        firstItem.click();
+        return;
+      }
+    }
+
+    if (inlineMenuOpen && (e.key === 'Enter' || e.key === 'Tab')) {
+      if (activateContextMenuSelection()) {
+        e.preventDefault();
         return;
       }
     }
@@ -2459,6 +2530,7 @@
           break;
         }
         const items = msg.items || [];
+        selectedContextMenuIndex = -1;
         contextMenuList.innerHTML =
           msg.error
             ? `<div class="cp-muted" style="padding:8px;">${escapeHtml(msg.error)}</div>`

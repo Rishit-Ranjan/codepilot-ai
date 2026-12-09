@@ -32,7 +32,7 @@
       "activitybar": [
         {
           "id": "codepilot-ai-sidebar",
-          "title": "CodePilot AI",
+          "title": "CodePilot Coder",
           "icon": "media/codepilot-icon.svg"
         }
       ]

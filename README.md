@@ -1,11 +1,6 @@
 # CodePilot Coder
 
-<<<<<<< HEAD
 <img width="550" height="830" alt="image" src="https://github.com/user-attachments/assets/37027e7d-34e2-4db1-a92a-66d8193a2f8d" />
-=======
-<img width="550" height="830" alt="image" src="https://github.com/user-attachments/assets/37027e7d-34e2-4db1-a92a-66d8193a2f8d" /></br>
->>>>>>> 106474ca4a2f8766703ecd7ead68597e62377779
-
 
 CodePilot Coder is a privacy-first AI coding assistant for Visual Studio Code. It combines workspace-aware chat, planning, agent tools, inline editing, and code autocomplete in a single sidebar.
 

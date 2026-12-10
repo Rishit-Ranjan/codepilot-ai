@@ -703,24 +703,9 @@ class SidebarProvider {
       sendResult(true, { message: 'Chat request succeeded.' });
     } catch (error) {
       const errorMessage = String(error.message || 'The model test request failed.').slice(0, 500);
-      const supportedModels = parseSupportedModelsError(errorMessage);
-      const transientFailure = getTransientProviderFailure(errorMessage, result.provider);
-      const providerLabels = {
-        openai: 'OpenAI',
-        anthropic: 'Anthropic',
-        gemini: 'Google Gemini',
-        openrouter: 'OpenRouter',
-        voyage: 'Voyage AI',
-        cohere: 'Cohere',
-        jina: 'Jina AI',
-        ollama: 'Ollama'
-      };
+      const failure = formatProviderTestFailure(errorMessage, result.provider, result.modelId);
       sendResult(false, {
-        error: supportedModels.length
-          ? `This model ID isn't supported by ${providerLabels[result.provider] || result.provider}.`
-          : transientFailure?.message || errorMessage,
-        supportedModels,
-        retryable: Boolean(transientFailure)
+        ...failure
       });
     }
   }
@@ -1437,30 +1422,20 @@ class SidebarProvider {
   }
 }
 
-function parseSupportedModelsError(errorMessage) {
+function formatProviderTestFailure(errorMessage, provider, modelId) {
   const response = parseProviderErrorPayload(errorMessage);
-  const detail = typeof response.detail === 'string' ? response.detail : '';
-  if (!/model .+ is not supported/i.test(detail)) return [];
-
-  const listMatch = detail.match(/supported models are\s*\[([^\]]*)\]/i);
-  if (!listMatch) return [];
-
-  return Array.from(listMatch[1].matchAll(/['"]([^'"]+)['"]/g), (match) => match[1]);
-}
-
-function getTransientProviderFailure(errorMessage, provider) {
-  const statusMatch = errorMessage.match(/\((429|500|502|503|504)\)/);
-  const payload = parseProviderErrorPayload(errorMessage);
-  const providerError = payload.error && typeof payload.error === 'object'
-    ? payload.error
-    : payload;
+  const providerError = response.error && typeof response.error === 'object'
+    ? response.error
+    : response;
+  const detail = [
+    response.detail,
+    providerError.message,
+    providerError.error_description
+  ].find((value) => typeof value === 'string') || '';
+  const statusMatch = errorMessage.match(/\((\d{3})\)/);
   const status = statusMatch?.[1] || String(providerError.code || '');
   const providerStatus = String(providerError.status || '').toUpperCase();
-  const isTransient =
-    ['429', '500', '502', '503', '504'].includes(status) ||
-    ['UNAVAILABLE', 'RESOURCE_EXHAUSTED', 'INTERNAL', 'DEADLINE_EXCEEDED'].includes(providerStatus);
-  if (!isTransient) return null;
-
+  const supportedModels = parseSupportedModels(detail);
   const providerLabels = {
     openai: 'OpenAI',
     anthropic: 'Anthropic',
@@ -1474,9 +1449,79 @@ function getTransientProviderFailure(errorMessage, provider) {
   };
   const label = providerLabels[provider] || provider;
   const statusLabel = status ? ` (${status})` : '';
+  const detailText = detail.replace(/\s+/g, ' ').trim();
+
+  if (supportedModels.length || /model .+ (?:is not supported|not found|does not exist)/i.test(detailText)) {
+    return {
+      error: `${label} doesn't recognize the model ID "${modelId}". Choose a supported ID or check the spelling.`,
+      supportedModels,
+      retryable: false
+    };
+  }
+  if (
+    status === '401' || status === '403' ||
+    /invalid api key|unauthorized|authentication failed|permission denied/i.test(detailText)
+  ) {
+    return {
+      error: `${label} rejected the API key or denied access. Check the key and make sure it has permission to use this model.`,
+      supportedModels: [],
+      retryable: false
+    };
+  }
+  if (
+    status === '429' ||
+    ['RESOURCE_EXHAUSTED', 'TOO_MANY_REQUESTS'].includes(providerStatus)
+  ) {
+    return {
+      error: `${label} rate-limited the test or its quota is exhausted. Check your provider quota, then try again.`,
+      supportedModels: [],
+      retryable: true
+    };
+  }
+  if (
+    ['500', '502', '503', '504'].includes(status) ||
+    ['UNAVAILABLE', 'INTERNAL', 'DEADLINE_EXCEEDED'].includes(providerStatus)
+  ) {
+    const reason = detailText ? ` Provider says: ${detailText}` : '';
+    return {
+      error: `${label} is temporarily unavailable${statusLabel}.${reason} The model ID may still be valid; try again shortly.`,
+      supportedModels: [],
+      retryable: true
+    };
+  }
+  if (status === '404') {
+    return {
+      error: `${label} couldn't find the model or API endpoint. Check the Model ID and API Base URL.`,
+      supportedModels: [],
+      retryable: false
+    };
+  }
+  if (status === '400' || status === '422') {
+    return {
+      error: `${label} rejected this test request. Check that the Model ID is valid for the selected role and provider.`,
+      supportedModels: [],
+      retryable: false
+    };
+  }
+  if (/fetch failed|network|econnrefused|econnreset|enotfound|etimedout|timed out/i.test(errorMessage)) {
+    return {
+      error: `Couldn't connect to ${label}. Check your internet connection, API Base URL, or local provider service.`,
+      supportedModels: [],
+      retryable: true
+    };
+  }
+
   return {
-    message: `${label} is temporarily busy or unavailable${statusLabel}. The model ID may still be valid; wait a moment and try again.`
+    error: detailText || errorMessage.replace(/^[^:]+:\s*/, ''),
+    supportedModels: [],
+    retryable: false
   };
+}
+
+function parseSupportedModels(detail) {
+  const listMatch = detail.match(/supported models are\s*\[([^\]]*)\]/i);
+  if (!listMatch) return [];
+  return Array.from(listMatch[1].matchAll(/['"]([^'"]+)['"]/g), (match) => match[1]);
 }
 
 function parseProviderErrorPayload(errorMessage) {

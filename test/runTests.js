@@ -1207,10 +1207,34 @@ async function run() {
     provider: 'gemini',
     modelId: 'gemini-test',
     success: false,
-    error: 'Google Gemini is temporarily busy or unavailable (503). The model ID may still be valid; wait a moment and try again.',
+    error: 'Google Gemini is temporarily unavailable (503). Provider says: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later. The model ID may still be valid; try again shortly.',
     supportedModels: [],
     retryable: true
   });
+  candidateTester._llm.chat = async () => {
+    throw new Error('Model request failed (401): {"error":{"message":"Invalid API key","type":"authentication_error"}}');
+  };
+  await candidateTester._testModelCandidate({
+    requestId: 34,
+    provider: 'openai',
+    modelId: 'gpt-test',
+    role: 'chat',
+    apiKey: 'temporary-openai-key'
+  });
+  assert.strictEqual(candidateTestMessages[3].retryable, false);
+  assert.match(candidateTestMessages[3].error, /rejected the API key/i);
+
+  candidateTester._llm.chat = async () => {
+    throw new Error('Model request failed (404): {"error":{"message":"model not found"}}');
+  };
+  await candidateTester._testModelCandidate({
+    requestId: 35,
+    provider: 'openrouter',
+    modelId: 'missing-model',
+    role: 'chat',
+    apiKey: 'temporary-openrouter-key'
+  });
+  assert.match(candidateTestMessages[4].error, /couldn't find the model or API endpoint/i);
 
   let autocompleteTestRequests = 0;
   const autocompleteTestMessages = [];

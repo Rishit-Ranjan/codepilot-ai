@@ -605,10 +605,7 @@ class SidebarProvider {
 
     const model = modelId
       ? this._config.getAvailableModels(role).find((candidate) => candidate.id === modelId)
-      : this._config.getModelForRole(role) ||
-        (['edit', 'apply', 'autocomplete'].includes(role)
-          ? this._config.getModelForRole('chat')
-          : null);
+      : this._config.getModelForRole(role);
     if (!model) {
       this.postMessage({
         type: 'modelTestResult',

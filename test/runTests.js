@@ -1106,6 +1106,29 @@ async function run() {
   assert.strictEqual(modelTestMessages[2].success, false);
   assert.match(modelTestMessages[2].error, /No Chat model is assigned/);
 
+  let autocompleteTestRequests = 0;
+  const autocompleteTestMessages = [];
+  const autocompleteModelTester = Object.create(SidebarProvider.prototype);
+  autocompleteModelTester._config = {
+    getAvailableModels() {
+      return [];
+    },
+    getModelForRole(role) {
+      return role === 'chat' ? { title: 'OpenRouter Chat Model' } : null;
+    }
+  };
+  autocompleteModelTester._llm = {
+    async chat() {
+      autocompleteTestRequests++;
+      return { content: 'return a + b;' };
+    }
+  };
+  autocompleteModelTester.postMessage = (message) => autocompleteTestMessages.push(message);
+  await autocompleteModelTester._testModel('autocomplete');
+  assert.strictEqual(autocompleteTestRequests, 0);
+  assert.strictEqual(autocompleteTestMessages[0].success, false);
+  assert.match(autocompleteTestMessages[0].error, /No Autocomplete model is assigned/);
+
   modelTester._config = {
     getActiveProfile() {
       return {

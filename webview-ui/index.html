@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'none'; img-src {{cspSource}}; style-src {{cspSource}} 'unsafe-inline'; script-src 'nonce-{{nonce}}';"
+    content="default-src 'none'; img-src {{cspSource}} blob:; style-src {{cspSource}} 'unsafe-inline'; script-src 'nonce-{{nonce}}';"
   />
   <title>CodePilot Coder</title>
   <link rel="stylesheet" href="{{stylesUri}}" />
@@ -461,6 +461,15 @@
           </div>
         </form>
       </div>
+    </div>
+  </div>
+  <div id="modal-image-viewer" class="cp-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Image preview">
+    <div class="cp-modal cp-image-viewer">
+      <div class="cp-modal-header">
+        <h3 id="image-viewer-title">Image preview</h3>
+        <button id="btn-close-image-viewer" class="cp-icon-btn" title="Close image preview" aria-label="Close image preview">&times;</button>
+      </div>
+      <img id="image-viewer-image" alt="" />
     </div>
   </div>
   <script nonce="{{nonce}}" src="{{scriptUri}}"></script>

@@ -1460,6 +1460,8 @@ async function run() {
     type: 'sendMessage',
     text: 'Debug this response',
     attachments: [],
+    clientMessageId: 'client-image-test',
+    imageAttachments: [{ name: 'pasted-image.png', mimeType: 'image/png', data: 'aGVsbG8=' }],
     skillIds: ['skill-debug']
   });
   for (let attempt = 0; attempt < 10 && !generationSignal; attempt += 1) {
@@ -1472,6 +1474,18 @@ async function run() {
     ),
     'selected skill instructions should be included in the system prompt'
   );
+  const imageTurnMessage = capturedChatOptions.messages.find((message) => message.role === 'user');
+  assert.deepStrictEqual(imageTurnMessage.content[1], {
+    type: 'image',
+    mimeType: 'image/png',
+    data: 'aGVsbG8='
+  });
+  assert.strictEqual(chatSession.messages[0].clientMessageId, 'client-image-test');
+  assert.deepStrictEqual(chatSession.messages[0].attachments[0], {
+    provider: 'image',
+    label: 'pasted-image.png'
+  });
+  assert.strictEqual(JSON.stringify(chatSession.messages[0]).includes('aGVsbG8='), false);
   await chatProvider._handleMessage({ type: 'switchSession', sessionId: 'other-chat-session' });
   await generation;
   assert.strictEqual(activeChatSession.id, 'other-chat-session');
@@ -1535,7 +1549,8 @@ async function run() {
   };
 
   const firstQueuedRequest = queuedProvider._handleMessage({
-    type: 'sendMessage', text: 'First queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id
+    type: 'sendMessage', text: 'First queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id,
+    clientMessageId: 'queued-client-1'
   });
   for (let attempt = 0; attempt < 10 && !resolveFirstQueuedResponse; attempt += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -1543,7 +1558,8 @@ async function run() {
   assert.strictEqual(queuedModelCalls.length, 1, 'the first queued prompt should start immediately');
 
   const secondQueuedRequest = queuedProvider._handleMessage({
-    type: 'sendMessage', text: 'Second queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id
+    type: 'sendMessage', text: 'Second queued prompt', attachments: [], skillIds: [], sessionId: queuedSession.id,
+    clientMessageId: 'queued-client-2'
   });
   for (let attempt = 0; attempt < 10 && queuedProvider._chatQueue.length === 0; attempt += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -1551,7 +1567,11 @@ async function run() {
   assert.strictEqual(queuedProvider._chatQueue.length, 1, 'a prompt sent during streaming should be queued');
   assert.strictEqual(queuedModelCalls.length, 1, 'the queued prompt must not run concurrently');
   assert.ok(
-    queuedMessages.some((message) => message.type === 'chatQueueUpdate' && message.queuedCount === 1),
+    queuedMessages.some((message) =>
+      message.type === 'chatQueueUpdate' &&
+      message.queuedCount === 1 &&
+      message.queuedMessageIds.includes('queued-client-2')
+    ),
     'the webview should be told when a prompt is queued'
   );
   resolveFirstQueuedResponse();

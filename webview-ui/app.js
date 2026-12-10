@@ -8,6 +8,8 @@
   let attachedContext = [];
   let attachedSkills = [];
   let attachedImages = [];
+  const pendingChatMessages = [];
+  const imagePreviewsByClientMessageId = new Map();
   let isStreaming = false;
   let pendingChatQueueCount = 0;
   let streamingMsgId = null;
@@ -918,8 +920,11 @@
     const imageItems = attachedImages
       .map(
         (image, idx) => `
-      <span class="cp-chip">
-        &#128247; ${escapeHtml(image.name)}
+      <span class="cp-image-chip">
+        <button class="cp-image-thumb-button" data-view-attached-image="${idx}" title="View ${escapeHtml(image.name)}" aria-label="View ${escapeHtml(image.name)}">
+          <img class="cp-image-thumb" src="${image.previewUrl}" alt="${escapeHtml(image.name)}" />
+        </button>
+        <span class="cp-image-name">${escapeHtml(image.name)}</span>
         <button data-rm-image="${idx}" title="Remove image" aria-label="Remove ${escapeHtml(image.name)}">&times;</button>
       </span>
     `
@@ -941,8 +946,14 @@
     });
     contextChipsEl.querySelectorAll('button[data-rm-image]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        attachedImages.splice(Number(btn.dataset.rmImage), 1);
+        const [removed] = attachedImages.splice(Number(btn.dataset.rmImage), 1);
+        if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
         renderContextChips();
+      });
+    });
+    contextChipsEl.querySelectorAll('button[data-view-attached-image]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openImageViewer(attachedImages[Number(btn.dataset.viewAttachedImage)]);
       });
     });
   }
@@ -967,7 +978,8 @@
           name: file.name || fallbackName,
           mimeType: file.type,
           data: dataUrl.slice(separator + 1),
-          size: file.size
+          size: file.size,
+          previewUrl: URL.createObjectURL(file)
         });
       }, { once: true });
       reader.addEventListener('error', () => reject(new Error(`Could not read "${file.name}".`)), { once: true });
@@ -982,8 +994,7 @@
     }
 
     let totalBytes = attachedImages.reduce((total, image) => total + image.size, 0);
-    const newImages = [];
-    for (const [index, file] of files.entries()) {
+    for (const file of files) {
       if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
         showToast(`"${file.name || fallbackNamePrefix}" is not a supported image. Use PNG, JPEG, WebP, or GIF.`);
         return;
@@ -997,9 +1008,16 @@
         showToast('Images must total 8 MB or less per message.');
         return;
       }
+    }
+
+    const newImages = [];
+    for (const [index, file] of files.entries()) {
       try {
         newImages.push(await readImageFile(file, `${fallbackNamePrefix}-${index + 1}`));
       } catch (error) {
+        for (const image of newImages) {
+          if (image.previewUrl) URL.revokeObjectURL(image.previewUrl);
+        }
         showToast(error.message || 'Could not read the selected image.');
         return;
       }
@@ -1024,6 +1042,16 @@
     if (!imageFiles.length) return;
 
     event.preventDefault();
+    const clipboardText = event.clipboardData?.getData('text/plain') || '';
+    if (clipboardText) {
+      chatInput.setRangeText(
+        clipboardText,
+        chatInput.selectionStart,
+        chatInput.selectionEnd,
+        'end'
+      );
+      chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     void addImageFiles(imageFiles, 'pasted-image');
   });
 
@@ -1036,24 +1064,69 @@
     }
     if (!text && attachments.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0) return;
 
+    const clientMessageId = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const imagePreviews = attachedImages.map(({ name, previewUrl }) => ({ name, previewUrl }));
+    const sessionId = appState?.activeSession?.id;
+    imagePreviewsByClientMessageId.set(clientMessageId, imagePreviews);
+    pendingChatMessages.push({
+      clientMessageId,
+      sessionId,
+      text,
+      attachments: [
+        ...attachments.map((attachment) => ({ provider: attachment.provider, label: attachment.label })),
+        ...imagePreviews.map((image) => ({ provider: 'image', label: image.name }))
+      ],
+      images: imagePreviews,
+      skillIds: attachedSkills.map((skill) => skill.id),
+      mode: appState?.mode || 'chat',
+      queueState: 'queued'
+    });
     chatInput.value = '';
     attachedContext = [];
-    const imageAttachments = attachedImages.map((image) => ({ ...image }));
+    const imageAttachments = attachedImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
     attachedImages = [];
     const skillIds = attachedSkills.map((skill) => skill.id);
     attachedSkills = [];
     renderContextChips();
     closeAllPopovers();
+    renderMessages();
     vscode.postMessage({
       type: 'sendMessage',
+      clientMessageId,
       text,
       attachments,
       imageAttachments,
       skillIds,
-      sessionId: appState?.activeSession?.id,
+      sessionId,
       mode: appState?.mode
     });
   }
+
+  const imageViewer = document.getElementById('modal-image-viewer');
+  const imageViewerImage = document.getElementById('image-viewer-image');
+  const imageViewerTitle = document.getElementById('image-viewer-title');
+
+  function openImageViewer(image) {
+    if (!image?.previewUrl) return;
+    imageViewerImage.src = image.previewUrl;
+    imageViewerImage.alt = image.name || 'Attached image';
+    imageViewerTitle.textContent = image.name || 'Image preview';
+    imageViewer.classList.remove('hidden');
+  }
+
+  function closeImageViewer() {
+    imageViewer.classList.add('hidden');
+    imageViewerImage.removeAttribute('src');
+    imageViewerImage.alt = '';
+  }
+
+  document.getElementById('btn-close-image-viewer').addEventListener('click', closeImageViewer);
+  imageViewer.addEventListener('click', (event) => {
+    if (event.target === imageViewer) closeImageViewer();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !imageViewer.classList.contains('hidden')) closeImageViewer();
+  });
 
   document.getElementById('btn-send').addEventListener('click', () => sendCurrentMessage(false));
   document.getElementById('btn-send-active-file').addEventListener('click', () => {
@@ -1209,10 +1282,15 @@
   function renderMessages() {
     const activeSession = appState?.activeSession;
     const messages = activeSession?.messages || [];
+    const pendingMessages = pendingChatMessages.filter(
+      (message) => !message.sessionId || message.sessionId === activeSession?.id
+    );
+    const imagePreviewsForView = new Map();
+    let imagePreviewIndex = 0;
     const hasActiveStream = Boolean(
       isStreaming && streamingMsgId && activeSession?.id === streamingSessionId
     );
-    if (messages.length === 0 && !hasActiveStream) {
+    if (messages.length === 0 && pendingMessages.length === 0 && !hasActiveStream) {
       emptyStateEl.classList.remove('hidden');
       chatMessagesEl.innerHTML = '';
       if (appState?.lastSessionSummary) {
@@ -1224,8 +1302,7 @@
     }
 
     emptyStateEl.classList.add('hidden');
-    const renderedMessages = messages
-      .map((m) => {
+    const renderMessage = (m) => {
         const badge = m.role === 'user' ? `You (${escapeHtml(m.mode || 'chat')})` : escapeHtml(m.modelTitle || 'CodePilot Coder');
         const skillNames = (m.skillIds || [])
           .map((skillId) => appState?.config?.profile?.skills?.find((skill) => skill.id === skillId)?.name)
@@ -1234,26 +1311,41 @@
           .map((a) => `<span class="cp-badge">${a.provider === 'image' ? '&#128247;' : '@'} ${escapeHtml(a.label)}</span>`)
           .concat(skillNames.map((name) => `<span class="cp-badge">&#9889; ${escapeHtml(name)}</span>`))
           .join(' ');
-        const status = m.interrupted ? 'Stopped' : m.incomplete ? 'Incomplete' : '';
+        const status = m.isPending
+          ? (m.queueState === 'sending' ? 'Sending' : 'Queued')
+          : m.interrupted ? 'Stopped' : m.incomplete ? 'Incomplete' : '';
+        const imagePreviews = m.isPending
+          ? m.images
+          : imagePreviewsByClientMessageId.get(m.clientMessageId) || [];
+        const imageMarkup = imagePreviews.length
+          ? `<div class="cp-message-images">${imagePreviews.map((image) => {
+              const previewId = String(imagePreviewIndex++);
+              imagePreviewsForView.set(previewId, image);
+              return `<button class="cp-message-image-button" data-view-message-image="${previewId}" title="View ${escapeHtml(image.name)}" aria-label="View ${escapeHtml(image.name)}"><img class="cp-message-image" src="${escapeHtml(image.previewUrl)}" alt="${escapeHtml(image.name)}" /></button>`;
+            }).join('')}</div>`
+          : '';
         return `
-          <div class="cp-msg ${m.role}" data-msg-id="${escapeHtml(m.id)}">
+          <div class="cp-msg ${m.role}" data-msg-id="${escapeHtml(m.id || m.clientMessageId || '')}">
             <div class="cp-msg-meta">
               <strong>${badge}</strong>
               <span style="display:inline-flex;align-items:center;gap:6px;">
-                <span>${status || chips}</span>
-                <button class="cp-icon-btn" data-del-msg="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message" style="padding:2px;opacity:0.65;">
+                <span>${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
+                ${m.isPending ? '' : `<button class="cp-icon-btn" data-del-msg="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message" style="padding:2px;opacity:0.65;">
                   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M2.5 4.5h11"/>
                     <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/>
                     <path d="M4 4.5l.7 8.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.5"/>
                   </svg>
-                </button>
+                </button>`}
               </span>
             </div>
-            <div class="cp-msg-body">${renderMarkdown(m.content || '')}</div>
+            <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}</div>
           </div>
         `;
-      })
+      };
+    const renderedMessages = messages.map(renderMessage).join('');
+    const renderedPendingMessages = pendingMessages
+      .map((message) => renderMessage({ ...message, isPending: true }))
       .join('');
     const streamingMessage = hasActiveStream
       ? `
@@ -1263,9 +1355,14 @@
         </div>
       `
       : '';
-    chatMessagesEl.innerHTML = renderedMessages + streamingMessage;
+    chatMessagesEl.innerHTML = renderedMessages + streamingMessage + renderedPendingMessages;
 
     bindCodeButtons(chatMessagesEl);
+    chatMessagesEl.querySelectorAll('button[data-view-message-image]').forEach((button) => {
+      button.addEventListener('click', () => {
+        openImageViewer(imagePreviewsForView.get(button.dataset.viewMessageImage));
+      });
+    });
     chatMessagesEl.querySelectorAll('button[data-del-msg]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -2598,17 +2695,34 @@
         break;
       }
 
-      case 'sessionMessageAdded':
+      case 'sessionMessageAdded': {
+        const clientMessageId = msg.message?.clientMessageId;
+        if (clientMessageId) {
+          const pendingIndex = pendingChatMessages.findIndex(
+            (message) => message.clientMessageId === clientMessageId
+          );
+          if (pendingIndex !== -1) pendingChatMessages.splice(pendingIndex, 1);
+        }
         if (upsertActiveSessionMessage(msg.sessionId, msg.message)) renderMessages();
         break;
+      }
 
       case 'chatQueueUpdate': {
         pendingChatQueueCount = Number.isInteger(msg.queuedCount) ? msg.queuedCount : 0;
+        const queuedMessageIds = new Set(msg.queuedMessageIds || []);
+        for (const message of pendingChatMessages) {
+          if (message.clientMessageId === msg.activeMessageId) {
+            message.queueState = 'sending';
+          } else if (queuedMessageIds.has(message.clientMessageId)) {
+            message.queueState = 'queued';
+          }
+        }
         const queueStatus = document.getElementById('chat-queue-status');
         queueStatus.classList.toggle('hidden', pendingChatQueueCount === 0);
         queueStatus.textContent = pendingChatQueueCount === 1
           ? '1 queued — runs next'
           : `${pendingChatQueueCount} queued — run in order`;
+        renderMessages();
         break;
       }
 
@@ -2789,6 +2903,20 @@
       }
 
       case 'errorToast':
+        if (msg.clientMessageId) {
+          const pendingIndex = pendingChatMessages.findIndex(
+            (message) => message.clientMessageId === msg.clientMessageId
+          );
+          if (pendingIndex !== -1) {
+            pendingChatMessages.splice(pendingIndex, 1);
+            const previews = imagePreviewsByClientMessageId.get(msg.clientMessageId) || [];
+            for (const image of previews) {
+              if (image.previewUrl) URL.revokeObjectURL(image.previewUrl);
+            }
+            imagePreviewsByClientMessageId.delete(msg.clientMessageId);
+            renderMessages();
+          }
+        }
         showErrorToast(msg.message);
         break;
     }

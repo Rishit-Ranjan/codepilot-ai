@@ -72,6 +72,7 @@ class SidebarProvider {
     this._mode = 'chat'; // 'chat' | 'plan' | 'agent'
     this._abortController = null;
     this._activeChatTurn = null;
+    this._activeChatMessageId = null;
     this._chatQueue = [];
     this._chatQueueDrainPromise = null;
     this._reindexPromise = null;
@@ -960,7 +961,9 @@ class SidebarProvider {
     this.postMessage({
       type: 'chatQueueUpdate',
       queuedCount: this._chatQueue.length,
-      active: Boolean(this._activeChatTurn)
+      active: Boolean(this._activeChatTurn),
+      activeMessageId: this._activeChatMessageId,
+      queuedMessageIds: this._chatQueue.map((job) => job.message.clientMessageId).filter(Boolean)
     });
   }
 
@@ -969,6 +972,7 @@ class SidebarProvider {
     const drainPromise = (async () => {
       while (this._chatQueue.length > 0) {
         const job = this._chatQueue.shift();
+        this._activeChatMessageId = job.message.clientMessageId || null;
         const activeChatTurn = this._runChatTurn(job.message);
         this._activeChatTurn = activeChatTurn;
         this._postChatQueueStatus();
@@ -977,10 +981,12 @@ class SidebarProvider {
         } catch (err) {
           this.postMessage({
             type: 'errorToast',
+            clientMessageId: job.message.clientMessageId,
             message: err.message || 'Unable to process the queued message.'
           });
         } finally {
           if (this._activeChatTurn === activeChatTurn) this._activeChatTurn = null;
+          if (this._activeChatMessageId === job.message.clientMessageId) this._activeChatMessageId = null;
           job.resolve();
           this._postChatQueueStatus();
         }
@@ -1025,6 +1031,7 @@ class SidebarProvider {
         ...attachments.map((a) => ({ provider: a.provider, label: a.label })),
         ...imageAttachments.map((image) => ({ provider: 'image', label: image.name }))
       ],
+      ...(typeof msg.clientMessageId === 'string' ? { clientMessageId: msg.clientMessageId.slice(0, 100) } : {}),
       skillIds: Array.isArray(msg.skillIds) ? msg.skillIds : [],
       mode,
       timestamp: Date.now()

@@ -449,6 +449,113 @@ textarea:focus-visible,
   color: var(--fg);
 }
 
+.cp-image-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-elevated);
+}
+
+.cp-image-thumb-button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: zoom-in;
+}
+
+.cp-image-thumb {
+  display: block;
+  width: 42px;
+  height: 34px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--surface);
+}
+
+.cp-image-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.cp-image-chip > button:last-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0 0 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.cp-image-chip > button:last-child:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(127, 127, 127, 0.18));
+  color: var(--fg);
+}
+
+.cp-message-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.cp-message-image-button {
+  display: block;
+  max-width: min(220px, 100%);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: zoom-in;
+}
+
+.cp-message-image {
+  display: block;
+  max-width: min(210px, 100%);
+  max-height: 180px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.cp-queued-label {
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.cp-image-viewer {
+  display: flex;
+  flex-direction: column;
+  width: auto;
+  max-width: min(96vw, 1000px);
+  max-height: 96vh;
+}
+
+.cp-image-viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(96vh - 75px);
+  object-fit: contain;
+}
+
 .cp-input-wrap {
   position: relative;
   padding: 7px 8px 3px;

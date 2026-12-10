@@ -155,6 +155,29 @@ async function run() {
     }),
     /Manage Workspace Trust/
   );
+  let finishIndexLoad;
+  const indexLoad = new Promise((resolve) => {
+    finishIndexLoad = resolve;
+  });
+  let indexingSettingsUpdated = false;
+  const startupProvider = Object.create(SidebarProvider.prototype);
+  startupProvider._indexerReady = indexLoad;
+  startupProvider._config = {
+    async updateIndexingSettings() {
+      indexingSettingsUpdated = true;
+    }
+  };
+  startupProvider.pushFullState = async () => {};
+  const pendingStartupMessage = startupProvider._handleMessage({
+    type: 'toggleIndexing',
+    enabled: false
+  });
+  await Promise.resolve();
+  assert.strictEqual(indexingSettingsUpdated, false);
+  finishIndexLoad();
+  await pendingStartupMessage;
+  assert.strictEqual(indexingSettingsUpdated, true);
+
   let deniedTrustCliRuns = 0;
   let deniedTrustSessionLookups = 0;
   const deniedTrustProvider = new SidebarProvider({

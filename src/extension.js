@@ -58,7 +58,7 @@ async function activate(context) {
   const storagePath = context.storageUri?.fsPath || context.globalStorageUri.fsPath;
   const indexer = new CodebaseIndexer(storagePath, llmClient);
   const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-  await indexer.loadFromDisk(workspaceRoot);
+  const indexerReady = indexer.loadFromDisk(workspaceRoot);
 
   const contextProviders = new ContextProviderService(vscode, indexer, configManager, llmClient);
   const toolsRunner = new BuiltInToolsRunner(vscode, configManager, indexer);
@@ -72,6 +72,7 @@ async function activate(context) {
     sessionManager,
     llmClient,
     indexer,
+    indexerReady,
     contextProviders,
     toolsRunner,
     cliManager,
@@ -83,6 +84,12 @@ async function activate(context) {
       webviewOptions: { retainContextWhenHidden: true }
     })
   );
+  indexerReady.then(() => sidebarProvider.pushFullState()).catch((err) => {
+    sidebarProvider.postMessage({
+      type: 'errorToast',
+      message: `CodePilot AI startup initialization failed: ${err.message || 'Unable to initialize the workspace.'}`
+    });
+  });
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       if (configManager.getActiveProfile().indexing.enabled) {

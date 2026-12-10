@@ -18,6 +18,7 @@ class SidebarProvider {
     this._sessions = services.sessionManager;
     this._llm = services.llmClient;
     this._indexer = services.indexer;
+    this._indexerReady = services.indexerReady;
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._cli = services.cliManager;
@@ -97,6 +98,8 @@ class SidebarProvider {
 
   async _handleMessage(msg) {
     try {
+      if (msg.type !== 'ready') await this._indexerReady;
+
       switch (msg.type) {
         case 'ready':
           await this._cliSessions.importLegacySessions(msg.legacyCliSessions);

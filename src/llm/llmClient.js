@@ -12,9 +12,11 @@ class LLMClient {
     this._secrets = secretManager;
   }
 
-  async _resolveApiKey(modelConfig) {
+  async _resolveApiKey(modelConfig, suppliedApiKey = '') {
     if (!modelConfig) throw new Error('No model configured for this role.');
-    const key = await this._secrets.getApiKey(modelConfig.secretKeyId);
+    const key = typeof suppliedApiKey === 'string' && suppliedApiKey.trim()
+      ? suppliedApiKey.trim()
+      : await this._secrets.getApiKey(modelConfig.secretKeyId);
     if (modelConfig.requiresApiKey && (!key || !key.trim())) {
       throw new Error(
         `API key missing for "${modelConfig.title}". Open Settings → Models to add your API key securely.`
@@ -67,9 +69,10 @@ class LLMClient {
     maxTokens,
     stream = true,
     signal,
-    onToken
+    onToken,
+    apiKey: suppliedApiKey = ''
   }) {
-    const apiKey = await this._resolveApiKey(modelConfig);
+    const apiKey = await this._resolveApiKey(modelConfig, suppliedApiKey);
     const provider = modelConfig.provider || 'openai';
     const baseUrl = (modelConfig.apiBase || this._getDefaultBaseUrl(provider)).replace(/\/+$/, '');
     const configured = modelConfig.completionOptions || {};
@@ -766,9 +769,9 @@ class LLMClient {
    * @param {string[]} texts
    * @returns {Promise<number[][]>}
    */
-  async embedTexts(modelConfig, texts) {
+  async embedTexts(modelConfig, texts, suppliedApiKey = '') {
     if (!modelConfig || !Array.isArray(texts) || texts.length === 0) return [];
-    const apiKey = await this._resolveApiKey(modelConfig);
+    const apiKey = await this._resolveApiKey(modelConfig, suppliedApiKey);
     const provider = modelConfig.provider || 'openai';
     const baseUrl = (modelConfig.apiBase || this._getDefaultBaseUrl(provider)).replace(/\/+$/, '');
 
@@ -822,9 +825,9 @@ class LLMClient {
    * @param {number} [topK]
    * @returns {Promise<Array<{ index: number, score: number, document: string }>>}
    */
-  async rerankTexts(modelConfig, query, documents, topK) {
+  async rerankTexts(modelConfig, query, documents, topK, suppliedApiKey = '') {
     if (!modelConfig || !Array.isArray(documents) || documents.length === 0) return [];
-    const apiKey = await this._resolveApiKey(modelConfig);
+    const apiKey = await this._resolveApiKey(modelConfig, suppliedApiKey);
     const provider = modelConfig.provider || 'custom';
     const baseUrl = (modelConfig.apiBase || this._getDefaultBaseUrl(provider)).replace(/\/+$/, '');
     const headers = {

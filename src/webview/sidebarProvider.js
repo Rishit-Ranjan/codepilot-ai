@@ -235,6 +235,10 @@ class SidebarProvider {
           await this._testModel(msg.role, msg.modelId);
           break;
 
+        case 'testModelCandidate':
+          await this._testModelCandidate(msg);
+          break;
+
         case 'revealApiKey': {
           const profile = this._config.getActiveProfile();
           const target = profile.models.find((m) => m.id === msg.modelId);
@@ -590,6 +594,118 @@ class SidebarProvider {
       cliSessions: await this._cliSessions.getUiState(),
       cliHistoryMigrated: true
     });
+  }
+
+  async _testModelCandidate(msg) {
+    const result = {
+      type: 'modelCandidateTestResult',
+      requestId: msg.requestId,
+      provider: String(msg.provider || ''),
+      modelId: String(msg.modelId || '').trim()
+    };
+    const sendResult = (success, details = {}) => {
+      this.postMessage({ ...result, success, ...details });
+    };
+    const allowedProviders = [
+      'openai', 'anthropic', 'gemini', 'openrouter', 'voyage',
+      'cohere', 'jina', 'custom', 'ollama'
+    ];
+    const allowedRoles = ['chat', 'edit', 'autocomplete', 'apply', 'embed', 'rerank'];
+    if (!allowedProviders.includes(result.provider)) {
+      sendResult(false, { error: 'Select a supported provider.' });
+      return;
+    }
+    if (!result.modelId) {
+      sendResult(false, { error: 'Enter a Model ID before testing it.' });
+      return;
+    }
+
+    const requestedRole = String(msg.role || 'chat');
+    if (!allowedRoles.includes(requestedRole)) {
+      sendResult(false, { error: 'Select a supported model role to test.' });
+      return;
+    }
+    const roleHint = /embed/i.test(result.modelId)
+      ? 'embed'
+      : /rerank/i.test(result.modelId)
+        ? 'rerank'
+        : '';
+    const role = ['voyage', 'cohere', 'jina'].includes(result.provider) && roleHint
+      ? roleHint
+      : requestedRole;
+
+    const profile = this._config.getActiveProfile();
+    const existingModel = profile.models.find(
+      (model) => model.id === msg.existingModelId && model.provider === result.provider
+    );
+    const modelConfig = {
+      title: String(msg.modelTitle || `${result.provider} model test`),
+      provider: result.provider,
+      model: result.modelId,
+      apiBase: String(msg.apiBase || ''),
+      requiresApiKey: result.provider !== 'ollama',
+      secretKeyId: existingModel?.secretKeyId,
+      completionOptions: {}
+    };
+    const suppliedApiKey = typeof msg.apiKey === 'string' ? msg.apiKey : '';
+
+    try {
+      if (role === 'embed') {
+        const vectors = await this._llm.embedTexts(
+          modelConfig,
+          ['CodePilot model availability test'],
+          suppliedApiKey
+        );
+        if (!vectors.length || !Array.isArray(vectors[0]) || vectors[0].length === 0) {
+          throw new Error('The provider accepted the request but returned no embedding vector.');
+        }
+        sendResult(true, {
+          message: `Embedding request succeeded (${vectors[0].length} dimensions).`
+        });
+        return;
+      }
+
+      if (role === 'rerank') {
+        const reranked = await this._llm.rerankTexts(
+          modelConfig,
+          'CodePilot model availability test',
+          ['A short provider model test document.'],
+          1,
+          suppliedApiKey
+        );
+        if (!reranked.length) {
+          throw new Error('The provider accepted the request but returned no reranking results.');
+        }
+        sendResult(true, { message: 'Rerank request succeeded.' });
+        return;
+      }
+
+      const response = await this._llm.chat({
+        modelConfig,
+        apiKey: suppliedApiKey,
+        stream: false,
+        temperature: 0,
+        maxTokens: 16,
+        messages: [
+          {
+            role: 'system',
+            content: 'Reply with exactly: CodePilot model test passed.'
+          },
+          {
+            role: 'user',
+            content: 'Confirm that this model can respond.'
+          }
+        ]
+      });
+      if (!String(response.content || '').trim()) {
+        throw new Error('The provider accepted the request but returned an empty response.');
+      }
+      sendResult(true, { message: 'Chat request succeeded.' });
+    } catch (error) {
+      sendResult(false, {
+        error: String(error.message || 'The model test request failed.').slice(0, 500)
+      });
+    }
   }
 
   async _testModel(role, modelId) {

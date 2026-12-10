@@ -312,6 +312,9 @@ async function run() {
     global.fetch = async (url, request) => {
       requestUrl = url;
       requestBody = JSON.parse(request.body);
+      if (requestBody.model === 'gpt-test') {
+        assert.strictEqual(request.headers.Authorization, 'Bearer temporary-test-key');
+      }
       const isOllamaRequest = String(url).endsWith('/api/chat');
       const isAnthropicRequest = String(url).endsWith('/messages');
       const isGeminiRequest = String(url).includes(':generateContent?');
@@ -361,6 +364,20 @@ async function run() {
     assert.strictEqual(requestBody.top_p, 0.85);
     assert.strictEqual(requestBody.frequency_penalty, 0.1);
     assert.strictEqual(requestBody.presence_penalty, 0.2);
+
+    await llmClient.chat({
+      modelConfig: {
+        title: 'Temporary provider test',
+        provider: 'openai',
+        model: 'gpt-test',
+        apiBase: 'https://api.openai.com/v1',
+        requiresApiKey: true
+      },
+      apiKey: 'temporary-test-key',
+      messages: [{ role: 'user', content: 'Check provider model' }],
+      stream: false
+    });
+    assert.strictEqual(requestUrl, 'https://api.openai.com/v1/chat/completions');
 
     await llmClient.chat({
       modelConfig: {
@@ -568,6 +585,7 @@ async function run() {
     const rerankFetchUrl = '';
     global.fetch = async (url, request) => {
       assert.strictEqual(String(url), 'https://api.voyageai.com/v1/rerank');
+      assert.strictEqual(request.headers.Authorization, 'Bearer temporary-voyage-test-key');
       const body = JSON.parse(request.body);
       assert.strictEqual(body.model, 'rerank-2');
       assert.strictEqual(body.query, 'authentication');
@@ -596,7 +614,8 @@ async function run() {
       },
       'authentication',
       ['first document', 'second document'],
-      2
+      2,
+      'temporary-voyage-test-key'
     );
     assert.deepStrictEqual(reranked.map((item) => item.index), [1, 0]);
     assert.strictEqual(reranked[0].document, 'second document');
@@ -1105,6 +1124,47 @@ async function run() {
   await modelTester._testModel('chat', 'coder-id');
   assert.strictEqual(modelTestMessages[2].success, false);
   assert.match(modelTestMessages[2].error, /No Chat model is assigned/);
+
+  let testedCandidate;
+  const candidateTestMessages = [];
+  const candidateTester = Object.create(SidebarProvider.prototype);
+  candidateTester._config = {
+    getActiveProfile() {
+      return {
+        models: [{ id: 'existing-voyage-model', provider: 'voyage', secretKeyId: 'stored-voyage-key' }]
+      };
+    }
+  };
+  candidateTester._llm = {
+    async rerankTexts(model, _query, _documents, _topK, apiKey) {
+      testedCandidate = { model, apiKey };
+      return [{ index: 0, score: 0.9, document: 'test' }];
+    },
+    async chat() {
+      throw new Error('Rerank model must not be tested as chat.');
+    }
+  };
+  candidateTester.postMessage = (message) => candidateTestMessages.push(message);
+  await candidateTester._testModelCandidate({
+    requestId: 31,
+    provider: 'voyage',
+    modelId: 'reranker-3',
+    role: 'chat',
+    apiBase: 'https://api.voyageai.com/v1',
+    apiKey: 'temporary-voyage-key',
+    existingModelId: 'existing-voyage-model'
+  });
+  assert.strictEqual(testedCandidate.model.model, 'reranker-3');
+  assert.strictEqual(testedCandidate.model.secretKeyId, 'stored-voyage-key');
+  assert.strictEqual(testedCandidate.apiKey, 'temporary-voyage-key');
+  assert.deepStrictEqual(candidateTestMessages[0], {
+    type: 'modelCandidateTestResult',
+    requestId: 31,
+    provider: 'voyage',
+    modelId: 'reranker-3',
+    success: true,
+    message: 'Rerank request succeeded.'
+  });
 
   let autocompleteTestRequests = 0;
   const autocompleteTestMessages = [];

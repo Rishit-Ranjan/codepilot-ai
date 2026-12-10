@@ -310,11 +310,13 @@
             <div class="cp-model-id-row">
               <input id="field-model-slug" class="cp-input" type="text" placeholder="Optional — leave blank to auto-load all models" />
               <button type="button" id="btn-load-models" class="cp-ghost-btn">Load Models</button>
+              <button type="button" id="btn-test-model-id" class="cp-ghost-btn" title="Send a real test request; provider usage charges may apply">Test Model ID</button>
             </div>
             <select id="model-catalog-select" class="cp-select hidden" aria-label="Choose an available model"></select>
             <small id="model-catalog-status" class="cp-muted" role="status" aria-live="polite">
               Optional — leave blank and click Save Model to auto-load all available models for this provider, or load/enter a specific model ID.
             </small>
+            <small id="model-id-test-status" class="cp-model-test-result cp-muted" role="status" aria-live="polite"></small>
           </label>
           <details class="cp-card cp-generation-options" open>
             <summary>Generation options (optional)</summary>

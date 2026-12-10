@@ -1939,12 +1939,15 @@
 
   // Model Modal
   let modelCatalogRequestId = 0;
+  let modelCandidateTestRequestId = 0;
   let modelModalProvider = 'openai';
   let modelModalExisting = null;
   let modelModalDefaultRole = 'chat';
   const modelCatalogSelect = document.getElementById('model-catalog-select');
   const modelCatalogStatus = document.getElementById('model-catalog-status');
   const loadModelsButton = document.getElementById('btn-load-models');
+  const testModelIdButton = document.getElementById('btn-test-model-id');
+  const modelIdTestStatus = document.getElementById('model-id-test-status');
 
   function invalidateModelCatalog() {
     modelCatalogRequestId++;
@@ -1952,6 +1955,15 @@
     modelCatalogSelect.classList.add('hidden');
     loadModelsButton.disabled = false;
     loadModelsButton.textContent = 'Load Models';
+    invalidateModelIdTest();
+  }
+
+  function invalidateModelIdTest() {
+    modelCandidateTestRequestId++;
+    testModelIdButton.disabled = false;
+    testModelIdButton.textContent = 'Test Model ID';
+    modelIdTestStatus.className = 'cp-model-test-result cp-muted';
+    modelIdTestStatus.textContent = '';
   }
 
   function updateModelCatalogHint() {
@@ -1997,6 +2009,7 @@
     document.getElementById('field-model-base').value =
       existing?.apiBase || PROVIDER_DEFAULTS[provider]?.base || PROVIDER_DEFAULTS.openai.base;
     document.getElementById('field-model-apikey').value = '';
+    invalidateModelIdTest();
     const generation = existing?.completionOptions || {};
     document.getElementById('field-model-temperature').value = generation.temperature ?? '';
     document.getElementById('field-model-max-tokens').value = generation.maxTokens ?? '';
@@ -2034,6 +2047,7 @@
       }
     }
     modelModalProvider = provider;
+    invalidateModelIdTest();
     updateModelCatalogHint(provider);
     updateModelIdPlaceholder(provider);
     const def = PROVIDER_DEFAULTS[provider];
@@ -2049,9 +2063,20 @@
     }
   });
   document.getElementById('field-model-slug').addEventListener('input', () => {
+    invalidateModelIdTest();
     if (modelCatalogSelect.value !== document.getElementById('field-model-slug').value) {
       modelCatalogSelect.value = '';
     }
+  });
+
+  [
+    'field-model-apikey',
+    'field-model-base'
+  ].forEach((id) => {
+    document.getElementById(id).addEventListener('input', invalidateModelIdTest);
+  });
+  formModel.querySelectorAll('input[name="role"]').forEach((checkbox) => {
+    checkbox.addEventListener('change', invalidateModelIdTest);
   });
 
   loadModelsButton.addEventListener('click', () => {
@@ -2079,6 +2104,51 @@
       apiKey,
       modelId: existingId,
       role: Array.from(formModel.querySelectorAll('input[name="role"]:checked'))[0]?.value || modelModalDefaultRole
+    });
+  });
+
+  testModelIdButton.addEventListener('click', () => {
+    const provider = document.getElementById('field-model-provider').value;
+    const modelId = document.getElementById('field-model-slug').value.trim();
+    const apiKey = document.getElementById('field-model-apikey').value.trim();
+    const existingId = document.getElementById('field-model-id').value;
+    const hasStoredKey = modelModalExisting?.id === existingId &&
+      modelModalExisting.provider === provider &&
+      modelModalExisting.hasApiKey;
+    if (!modelId) {
+      modelIdTestStatus.className = 'cp-model-test-result cp-model-test-error';
+      modelIdTestStatus.textContent = 'Enter a Model ID before testing it.';
+      document.getElementById('field-model-slug').focus();
+      return;
+    }
+    if (PROVIDER_DEFAULTS[provider]?.needsKey !== false && !apiKey && !hasStoredKey) {
+      modelIdTestStatus.className = 'cp-model-test-result cp-model-test-error';
+      modelIdTestStatus.textContent = 'Enter an API key for this provider before testing the model ID.';
+      document.getElementById('field-model-apikey').focus();
+      return;
+    }
+
+    const selectedRoles = Array.from(
+      formModel.querySelectorAll('input[name="role"]:checked'),
+      (checkbox) => checkbox.value
+    );
+    const role = selectedRoles.includes(modelModalDefaultRole)
+      ? modelModalDefaultRole
+      : selectedRoles[0] || 'chat';
+    const requestId = ++modelCandidateTestRequestId;
+    testModelIdButton.disabled = true;
+    testModelIdButton.textContent = 'Testing...';
+    modelIdTestStatus.className = 'cp-model-test-result cp-muted';
+    modelIdTestStatus.textContent = `Sending a test request to ${provider} for "${modelId}"...`;
+    vscode.postMessage({
+      type: 'testModelCandidate',
+      requestId,
+      provider,
+      modelId,
+      role,
+      apiBase: document.getElementById('field-model-base').value.trim(),
+      apiKey,
+      existingModelId: existingId
     });
   });
 
@@ -2354,6 +2424,22 @@
               You can also just click "Save Model" below to load all the available models for the provider.`;
           }
         }
+        break;
+      }
+
+      case 'modelCandidateTestResult': {
+        if (
+          msg.requestId !== modelCandidateTestRequestId ||
+          modalModel.classList.contains('hidden')
+        ) {
+          break;
+        }
+        testModelIdButton.disabled = false;
+        testModelIdButton.textContent = 'Test Model ID';
+        modelIdTestStatus.className = `cp-model-test-result ${msg.success ? 'cp-model-test-success' : 'cp-model-test-error'}`;
+        modelIdTestStatus.textContent = msg.success
+          ? `${msg.provider} accepted model "${msg.modelId}". ${msg.message || 'Test request succeeded.'}`
+          : `Model test failed: ${msg.error || 'The provider rejected the test request.'}`;
         break;
       }
 

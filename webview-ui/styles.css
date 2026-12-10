@@ -385,6 +385,9 @@ textarea:focus-visible,
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cp-pill-btn:hover {
@@ -396,6 +399,14 @@ textarea:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+#label-model {
+  display: inline-block;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 
 .cp-mode-icon {
@@ -662,6 +673,37 @@ textarea:focus-visible,
   gap: 4px;
   min-width: 0;
   flex-wrap: wrap;
+}
+
+.cp-composer-left {
+  flex: 1 1 320px;
+}
+
+.cp-composer-right {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.cp-selection-group,
+.cp-attachment-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cp-selection-group {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+}
+
+.cp-attachment-group {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  border-left: 1px solid var(--border);
+  margin-left: 2px;
+  padding-left: 6px;
 }
 
 #chat-queue-status {
@@ -1481,6 +1523,7 @@ textarea:focus-visible,
   .cp-tabs { max-width: calc(100% - 84px); }
   .cp-tab { max-width: 82px; overflow: hidden; text-overflow: ellipsis; }
   .cp-quick-nav .cp-mini-btn span { display: none; }
+  .cp-selection-group { width: 100%; flex-wrap: wrap; }
   .cp-composer-bottom { align-items: stretch; }
   .cp-composer-left, .cp-composer-right { width: 100%; }
   .cp-composer-right { justify-content: flex-end; }
@@ -1512,6 +1555,18 @@ textarea:focus-visible,
 
   .cp-composer-right {
     justify-content: space-between;
+  }
+
+  .cp-composer-left {
+    flex: 1 1 100%;
+  }
+
+  .cp-selection-group {
+    max-width: 100%;
+  }
+
+  .cp-attachment-group {
+    margin-left: 0;
   }
 }
 

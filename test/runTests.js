@@ -1188,6 +1188,29 @@ async function run() {
     error: "This model ID isn't supported by Voyage AI.",
     supportedModels: ['rerank-3', 'rerank-3-lite', 'rerank-lite-1']
   });
+  candidateTester._llm.chat = async () => {
+    throw new Error(
+      'Gemini request failed (503): {"error":{"code":503,"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.","status":"UNAVAILABLE"}}'
+    );
+  };
+  await candidateTester._testModelCandidate({
+    requestId: 33,
+    provider: 'gemini',
+    modelId: 'gemini-test',
+    role: 'chat',
+    apiBase: 'https://generativelanguage.googleapis.com/v1beta',
+    apiKey: 'temporary-gemini-key'
+  });
+  assert.deepStrictEqual(candidateTestMessages[2], {
+    type: 'modelCandidateTestResult',
+    requestId: 33,
+    provider: 'gemini',
+    modelId: 'gemini-test',
+    success: false,
+    error: 'Google Gemini is temporarily busy or unavailable (503). The model ID may still be valid; wait a moment and try again.',
+    supportedModels: [],
+    retryable: true
+  });
 
   let autocompleteTestRequests = 0;
   const autocompleteTestMessages = [];

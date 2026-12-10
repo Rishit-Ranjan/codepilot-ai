@@ -704,6 +704,7 @@ class SidebarProvider {
     } catch (error) {
       const errorMessage = String(error.message || 'The model test request failed.').slice(0, 500);
       const supportedModels = parseSupportedModelsError(errorMessage);
+      const transientFailure = getTransientProviderFailure(errorMessage, result.provider);
       const providerLabels = {
         openai: 'OpenAI',
         anthropic: 'Anthropic',
@@ -717,8 +718,9 @@ class SidebarProvider {
       sendResult(false, {
         error: supportedModels.length
           ? `This model ID isn't supported by ${providerLabels[result.provider] || result.provider}.`
-          : errorMessage,
-        supportedModels
+          : transientFailure?.message || errorMessage,
+        supportedModels,
+        retryable: Boolean(transientFailure)
       });
     }
   }
@@ -1436,16 +1438,7 @@ class SidebarProvider {
 }
 
 function parseSupportedModelsError(errorMessage) {
-  const jsonStart = errorMessage.indexOf('{');
-  if (jsonStart < 0) return [];
-
-  let response;
-  try {
-    response = JSON.parse(errorMessage.slice(jsonStart));
-  } catch {
-    return [];
-  }
-
+  const response = parseProviderErrorPayload(errorMessage);
   const detail = typeof response.detail === 'string' ? response.detail : '';
   if (!/model .+ is not supported/i.test(detail)) return [];
 
@@ -1453,6 +1446,48 @@ function parseSupportedModelsError(errorMessage) {
   if (!listMatch) return [];
 
   return Array.from(listMatch[1].matchAll(/['"]([^'"]+)['"]/g), (match) => match[1]);
+}
+
+function getTransientProviderFailure(errorMessage, provider) {
+  const statusMatch = errorMessage.match(/\((429|500|502|503|504)\)/);
+  const payload = parseProviderErrorPayload(errorMessage);
+  const providerError = payload.error && typeof payload.error === 'object'
+    ? payload.error
+    : payload;
+  const status = statusMatch?.[1] || String(providerError.code || '');
+  const providerStatus = String(providerError.status || '').toUpperCase();
+  const isTransient =
+    ['429', '500', '502', '503', '504'].includes(status) ||
+    ['UNAVAILABLE', 'RESOURCE_EXHAUSTED', 'INTERNAL', 'DEADLINE_EXCEEDED'].includes(providerStatus);
+  if (!isTransient) return null;
+
+  const providerLabels = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    gemini: 'Google Gemini',
+    openrouter: 'OpenRouter',
+    voyage: 'Voyage AI',
+    cohere: 'Cohere',
+    jina: 'Jina AI',
+    ollama: 'Ollama',
+    custom: 'the configured provider'
+  };
+  const label = providerLabels[provider] || provider;
+  const statusLabel = status ? ` (${status})` : '';
+  return {
+    message: `${label} is temporarily busy or unavailable${statusLabel}. The model ID may still be valid; wait a moment and try again.`
+  };
+}
+
+function parseProviderErrorPayload(errorMessage) {
+  const jsonStart = errorMessage.indexOf('{');
+  if (jsonStart < 0) return {};
+  try {
+    const payload = JSON.parse(errorMessage.slice(jsonStart));
+    return payload && typeof payload === 'object' ? payload : {};
+  } catch {
+    return {};
+  }
 }
 
 export { SidebarProvider };

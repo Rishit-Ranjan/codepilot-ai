@@ -170,7 +170,10 @@ class LLMClient {
 
     const body = {
       model,
-      messages,
+      messages: messages.map((message) => ({
+        ...message,
+        content: toOpenAIContent(message.content)
+      })),
       temperature,
       max_tokens: maxTokens,
       stream: Boolean(stream)
@@ -423,7 +426,7 @@ class LLMClient {
           chatMsgs.push({ role: 'user', content: [result] });
         }
       } else {
-        chatMsgs.push({ role: message.role, content: message.content });
+        chatMsgs.push({ role: message.role, content: toAnthropicContent(message.content) });
       }
     }
 
@@ -585,7 +588,7 @@ class LLMClient {
       } else {
         contents.push({
           role: message.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: typeof message.content === 'string' ? message.content : JSON.stringify(message.content) }]
+          parts: toGeminiParts(message.content)
         });
         lastWasToolResponse = false;
       }
@@ -925,8 +928,54 @@ function normalizeOllamaMessages(messages) {
       return { ...message, tool_calls: toolCalls };
     }
 
+    if (Array.isArray(message.content)) {
+      const text = message.content
+        .filter((part) => part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text)
+        .join('\n');
+      const images = message.content
+        .filter((part) => part.type === 'image' && typeof part.data === 'string')
+        .map((part) => part.data);
+      return { ...message, content: text, ...(images.length > 0 ? { images } : {}) };
+    }
+
     return message;
   });
+}
+
+function toOpenAIContent(content) {
+  if (!Array.isArray(content)) return content;
+  return content.map((part) => {
+    if (part.type === 'image') {
+      return {
+        type: 'image_url',
+        image_url: { url: `data:${part.mimeType};base64,${part.data}`, detail: 'auto' }
+      };
+    }
+    return { type: 'text', text: typeof part.text === 'string' ? part.text : '' };
+  });
+}
+
+function toAnthropicContent(content) {
+  if (!Array.isArray(content)) return content;
+  return content.map((part) => {
+    if (part.type === 'image') {
+      return {
+        type: 'image',
+        source: { type: 'base64', media_type: part.mimeType, data: part.data }
+      };
+    }
+    return { type: 'text', text: typeof part.text === 'string' ? part.text : '' };
+  });
+}
+
+function toGeminiParts(content) {
+  if (!Array.isArray(content)) {
+    return [{ text: typeof content === 'string' ? content : JSON.stringify(content) }];
+  }
+  return content.map((part) => part.type === 'image'
+    ? { inlineData: { mimeType: part.mimeType, data: part.data } }
+    : { text: typeof part.text === 'string' ? part.text : '' });
 }
 
 function safeJsonParse(str, fallback) {

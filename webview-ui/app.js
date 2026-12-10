@@ -7,6 +7,7 @@
   let activeSettingsTab = 'models';
   let attachedContext = [];
   let attachedSkills = [];
+  let attachedImages = [];
   let isStreaming = false;
   let pendingChatQueueCount = 0;
   let streamingMsgId = null;
@@ -888,7 +889,7 @@
   }
 
   function renderContextChips() {
-    if (attachedContext.length === 0 && attachedSkills.length === 0) {
+    if (attachedContext.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0) {
       contextChipsEl.classList.add('hidden');
       contextChipsEl.innerHTML = '';
       return;
@@ -914,7 +915,17 @@
     `
       )
       .join('');
-    contextChipsEl.innerHTML = contextItems + skillItems;
+    const imageItems = attachedImages
+      .map(
+        (image, idx) => `
+      <span class="cp-chip">
+        &#128247; ${escapeHtml(image.name)}
+        <button data-rm-image="${idx}" title="Remove image" aria-label="Remove ${escapeHtml(image.name)}">&times;</button>
+      </span>
+    `
+      )
+      .join('');
+    contextChipsEl.innerHTML = contextItems + skillItems + imageItems;
 
     contextChipsEl.querySelectorAll('button[data-rm-chip]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -928,7 +939,79 @@
         renderContextChips();
       });
     });
+    contextChipsEl.querySelectorAll('button[data-rm-image]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        attachedImages.splice(Number(btn.dataset.rmImage), 1);
+        renderContextChips();
+      });
+    });
   }
+
+  const imageFileInput = document.getElementById('image-file-input');
+  const MAX_IMAGE_COUNT = 4;
+  const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+  const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
+  const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+  function readImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        const dataUrl = String(reader.result || '');
+        const separator = dataUrl.indexOf(',');
+        if (separator < 0) {
+          reject(new Error(`Could not read "${file.name}" as an image.`));
+          return;
+        }
+        resolve({
+          name: file.name,
+          mimeType: file.type,
+          data: dataUrl.slice(separator + 1),
+          size: file.size
+        });
+      }, { once: true });
+      reader.addEventListener('error', () => reject(new Error(`Could not read "${file.name}".`)), { once: true });
+      reader.readAsDataURL(file);
+    });
+  }
+
+  document.getElementById('btn-attach-image').addEventListener('click', () => imageFileInput.click());
+  imageFileInput.addEventListener('change', async () => {
+    const files = Array.from(imageFileInput.files || []);
+    imageFileInput.value = '';
+    if (!files.length) return;
+
+    if (attachedImages.length + files.length > MAX_IMAGE_COUNT) {
+      showToast(`Attach up to ${MAX_IMAGE_COUNT} images per message.`);
+      return;
+    }
+
+    let totalBytes = attachedImages.reduce((total, image) => total + image.size, 0);
+    const newImages = [];
+    for (const file of files) {
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        showToast(`"${file.name}" is not a supported image. Use PNG, JPEG, WebP, or GIF.`);
+        return;
+      }
+      if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+        showToast(`"${file.name}" is empty or larger than 4 MB.`);
+        return;
+      }
+      totalBytes += file.size;
+      if (totalBytes > MAX_TOTAL_IMAGE_BYTES) {
+        showToast('Images must total 8 MB or less per message.');
+        return;
+      }
+      try {
+        newImages.push(await readImageFile(file));
+      } catch (error) {
+        showToast(error.message || 'Could not read the selected image.');
+        return;
+      }
+    }
+    attachedImages.push(...newImages);
+    renderContextChips();
+  });
 
   // Send logic
   function sendCurrentMessage(includeActiveFile = false) {
@@ -937,10 +1020,12 @@
     if (includeActiveFile && !attachments.some((a) => a.provider === 'current_file')) {
       attachments.push({ provider: 'current_file', label: 'Current File' });
     }
-    if (!text && attachments.length === 0 && attachedSkills.length === 0) return;
+    if (!text && attachments.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0) return;
 
     chatInput.value = '';
     attachedContext = [];
+    const imageAttachments = attachedImages.map((image) => ({ ...image }));
+    attachedImages = [];
     const skillIds = attachedSkills.map((skill) => skill.id);
     attachedSkills = [];
     renderContextChips();
@@ -949,6 +1034,7 @@
       type: 'sendMessage',
       text,
       attachments,
+      imageAttachments,
       skillIds,
       sessionId: appState?.activeSession?.id,
       mode: appState?.mode
@@ -1131,7 +1217,7 @@
           .map((skillId) => appState?.config?.profile?.skills?.find((skill) => skill.id === skillId)?.name)
           .filter(Boolean);
         const chips = (m.attachments || [])
-          .map((a) => `<span class="cp-badge">@${escapeHtml(a.label)}</span>`)
+          .map((a) => `<span class="cp-badge">${a.provider === 'image' ? '&#128247;' : '@'} ${escapeHtml(a.label)}</span>`)
           .concat(skillNames.map((name) => `<span class="cp-badge">&#9889; ${escapeHtml(name)}</span>`))
           .join(' ');
         const status = m.interrupted ? 'Stopped' : m.incomplete ? 'Incomplete' : '';

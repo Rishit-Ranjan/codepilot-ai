@@ -11,7 +11,7 @@ import { SessionManager } from '../src/core/sessionManager.js';
 import { CodebaseIndexer } from '../src/indexing/codebaseIndexer.js';
 import { LLMClient } from '../src/llm/llmClient.js';
 import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
-import { SidebarProvider } from '../src/webview/sidebarProvider.js';
+import { SidebarProvider, validateImageAttachments } from '../src/webview/sidebarProvider.js';
 import { ContextProviderService } from '../src/context/contextProviders.js';
 import { buildCliInput, buildCliInvocation, formatCliError, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
 import { CliSessionManager } from '../src/cli/cliSessionManager.js';
@@ -305,6 +305,24 @@ async function run() {
   await cfgMgr.deleteProfile(createdProfile.id);
 
   const llmClient = new LLMClient(secretMgr);
+  assert.deepStrictEqual(validateImageAttachments(undefined), []);
+  assert.deepStrictEqual(
+    validateImageAttachments([{ name: ' screenshot.png ', mimeType: 'image/png', data: 'aGVsbG8=' }]),
+    [{ name: ' screenshot.png ', mimeType: 'image/png', data: 'aGVsbG8=' }]
+  );
+  assert.throws(() => validateImageAttachments([{ mimeType: 'image/svg+xml', data: 'aGVsbG8=' }]), /Unsupported image type/);
+  assert.throws(() => validateImageAttachments([{ mimeType: 'image/png', data: 'not-base64' }]), /invalid or oversized/);
+  assert.throws(() => validateImageAttachments(Array(5).fill({})), /up to 4 images/);
+  const oversizedImageData = Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64');
+  assert.throws(
+    () => validateImageAttachments([{ mimeType: 'image/png', data: oversizedImageData }]),
+    /4 MB or smaller/
+  );
+  const maximumImageData = Buffer.alloc(4 * 1024 * 1024).toString('base64');
+  assert.throws(
+    () => validateImageAttachments(Array(3).fill({ mimeType: 'image/png', data: maximumImageData })),
+    /total 8 MB or less/
+  );
   const originalFetch = global.fetch;
   let requestUrl = '';
   let requestBody = null;
@@ -379,6 +397,30 @@ async function run() {
     });
     assert.strictEqual(requestUrl, 'https://api.openai.com/v1/chat/completions');
 
+    const imageMessage = [{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'What is in this picture?' },
+        { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' }
+      ]
+    }];
+    await llmClient.chat({
+      modelConfig: {
+        title: 'OpenAI vision',
+        provider: 'openai',
+        model: 'gpt-vision-test',
+        apiBase: 'https://api.openai.com/v1',
+        requiresApiKey: true
+      },
+      apiKey: 'temporary-test-key',
+      messages: imageMessage,
+      stream: false
+    });
+    assert.deepStrictEqual(requestBody.messages[0].content[1], {
+      type: 'image_url',
+      image_url: { url: 'data:image/png;base64,aGVsbG8=', detail: 'auto' }
+    });
+
     await llmClient.chat({
       modelConfig: {
         title: 'Claude',
@@ -396,6 +438,22 @@ async function run() {
     assert.strictEqual(requestBody.max_tokens, 512);
     assert.strictEqual(requestBody.top_p, 0.75);
     assert.strictEqual('temperature' in requestBody, false);
+    await llmClient.chat({
+      modelConfig: {
+        title: 'Claude vision',
+        provider: 'anthropic',
+        model: 'claude-vision-test',
+        apiBase: 'https://api.anthropic.com/v1',
+        requiresApiKey: true
+      },
+      apiKey: 'temporary-test-key',
+      messages: imageMessage,
+      stream: false
+    });
+    assert.deepStrictEqual(requestBody.messages[0].content[1], {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: 'aGVsbG8=' }
+    });
 
     const toolSchema = [{
       type: 'function',
@@ -461,6 +519,21 @@ async function run() {
     assert.strictEqual(requestBody.generationConfig.topP, 0.8);
     assert.strictEqual(requestBody.generationConfig.frequencyPenalty, 0.2);
     assert.strictEqual(requestBody.generationConfig.presencePenalty, 0.3);
+    await llmClient.chat({
+      modelConfig: {
+        title: 'Gemini vision',
+        provider: 'gemini',
+        model: 'gemini-vision-test',
+        apiBase: 'https://generativelanguage.googleapis.com/v1beta',
+        requiresApiKey: true
+      },
+      apiKey: 'temporary-test-key',
+      messages: imageMessage,
+      stream: false
+    });
+    assert.deepStrictEqual(requestBody.contents[0].parts[1], {
+      inlineData: { mimeType: 'image/png', data: 'aGVsbG8=' }
+    });
 
     await llmClient.chat({
       modelConfig: {
@@ -532,6 +605,23 @@ async function run() {
     );
     assert.strictEqual(requestBody.messages[1].tool_name, 'read_file');
     assert.strictEqual('tool_call_id' in requestBody.messages[1], false);
+    await llmClient.chat({
+      modelConfig: {
+        title: 'Ollama vision',
+        provider: 'ollama',
+        model: 'llava-test',
+        apiBase: 'http://localhost:11434/v1',
+        requiresApiKey: false,
+        completionOptions: { contextLength: 8192 }
+      },
+      messages: imageMessage,
+      stream: false
+    });
+    assert.deepStrictEqual(requestBody.messages[0], {
+      role: 'user',
+      content: 'What is in this picture?',
+      images: ['aGVsbG8=']
+    });
 
     const streamedTokens = [];
     const streamed = await llmClient.chat({

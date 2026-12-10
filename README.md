@@ -24,6 +24,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
   - Rules
   - Indexed codebase
   - Indexed documentation
+- **Image attachments** in chat (PNG, JPEG, WebP, or GIF; up to 4 images, 4 MB each, and 8 MB total per message)
 - **Local codebase indexing** with `.gitignore` support, symbol extraction, BM25 search, and optional embeddings
 - **Documentation indexing** for local Markdown/text files and URLs
 - **Reusable skills** with custom instructions and trigger phrases
@@ -79,6 +80,8 @@ Open the project folder in VS Code, then press `F5` to launch an Extension Devel
 To include workspace context, type `@` in the composer or use the **@** button. Select context sources and start another request.
 
 To attach the active editor file without opening the context menu, use **Active file** or press `Ctrl+Enter`.
+
+Use the image button beside the `@` button to attach images to a chat message. Image support depends on the selected model and provider. Image data is sent to that provider for the current request, but only image names—not image data—are saved in chat history.
 
 ## External CLI
 

@@ -2,7 +2,51 @@
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
+
+const MAX_IMAGE_COUNT = 4;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function validateImageAttachments(input) {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > MAX_IMAGE_COUNT) {
+    throw new Error(`Attach up to ${MAX_IMAGE_COUNT} images per message.`);
+  }
+
+  let totalBytes = 0;
+  return input.map((image) => {
+    if (!image || typeof image !== 'object' || !ALLOWED_IMAGE_TYPES.has(image.mimeType)) {
+      throw new Error('Unsupported image type. Use PNG, JPEG, WebP, or GIF.');
+    }
+    const data = image.data;
+    if (
+      typeof data !== 'string' ||
+      data.length === 0 ||
+      data.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4
+    ) {
+      throw new Error('An attached image has invalid or oversized image data.');
+    }
+    const decoded = Buffer.from(data, 'base64');
+    if (decoded.toString('base64') !== data) {
+      throw new Error('An attached image has invalid or oversized image data.');
+    }
+    const size = decoded.length;
+    if (size === 0 || size > MAX_IMAGE_BYTES) {
+      throw new Error('Each image must be 4 MB or smaller.');
+    }
+    totalBytes += size;
+    if (totalBytes > MAX_TOTAL_IMAGE_BYTES) {
+      throw new Error('Images must total 8 MB or less per message.');
+    }
+    const name = typeof image.name === 'string'
+      ? image.name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160)
+      : '';
+    return { name: name || 'image', mimeType: image.mimeType, data };
+  });
+}
 
 class SidebarProvider {
   /**
@@ -965,7 +1009,8 @@ class SidebarProvider {
     const mode = ['chat', 'plan', 'agent'].includes(msg.mode) ? msg.mode : this._mode;
     const userText = String(msg.text || '').trim();
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
-    if (!userText && attachments.length === 0) return;
+    const imageAttachments = validateImageAttachments(msg.imageAttachments);
+    if (!userText && attachments.length === 0 && imageAttachments.length === 0) return;
 
     const abortController = new AbortController();
     this._abortController = abortController;
@@ -976,7 +1021,10 @@ class SidebarProvider {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       role: 'user',
       content: userText,
-      attachments: attachments.map((a) => ({ provider: a.provider, label: a.label })),
+      attachments: [
+        ...attachments.map((a) => ({ provider: a.provider, label: a.label })),
+        ...imageAttachments.map((image) => ({ provider: 'image', label: image.name }))
+      ],
       skillIds: Array.isArray(msg.skillIds) ? msg.skillIds : [],
       mode,
       timestamp: Date.now()
@@ -1070,6 +1118,20 @@ class SidebarProvider {
       const last = llmMessages[llmMessages.length - 1];
       const ctxText = contextBlocks.map((b) => `## ${b.title}\n${b.content}`).join('\n\n');
       last.content = `${ctxText}\n\n---\nUser Request:\n${last.content}`;
+    }
+    if (imageAttachments.length > 0) {
+      const lastUserMessage = [...llmMessages].reverse().find((message) => message.role === 'user');
+      if (lastUserMessage) {
+        const text = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : '';
+        lastUserMessage.content = [
+          ...(text ? [{ type: 'text', text }] : []),
+          ...imageAttachments.map((image) => ({
+            type: 'image',
+            mimeType: image.mimeType,
+            data: image.data
+          }))
+        ];
+      }
     }
 
     const assistantMsgId = `msg-${Date.now() + 1}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1535,5 +1597,5 @@ function parseProviderErrorPayload(errorMessage) {
   }
 }
 
-export { SidebarProvider };
+export { SidebarProvider, validateImageAttachments };
 export default { SidebarProvider };

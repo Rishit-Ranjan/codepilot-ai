@@ -3,7 +3,7 @@
   "type": "module",
   "displayName": "CodePilot Coder",
   "description": "Privacy-first AI coding assistant for VS Code with workspace-aware chat, agent tools, external CLI integrations, and inline autocomplete.",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "publisher": "codepilot-ai",
   "engines": {
     "vscode": "^1.85.0"

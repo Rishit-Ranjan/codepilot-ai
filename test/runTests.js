@@ -1165,6 +1165,29 @@ async function run() {
     success: true,
     message: 'Rerank request succeeded.'
   });
+  candidateTester._llm.rerankTexts = async () => {
+    throw new Error(
+      'Rerank request failed (400): {"detail":"Model reranker-3 is not supported. Supported models are [\'rerank-3\', \'rerank-3-lite\', \'rerank-lite-1\']."}'
+    );
+  };
+  await candidateTester._testModelCandidate({
+    requestId: 32,
+    provider: 'voyage',
+    modelId: 'reranker-3',
+    role: 'chat',
+    apiBase: 'https://api.voyageai.com/v1',
+    apiKey: 'temporary-voyage-key',
+    existingModelId: 'existing-voyage-model'
+  });
+  assert.deepStrictEqual(candidateTestMessages[1], {
+    type: 'modelCandidateTestResult',
+    requestId: 32,
+    provider: 'voyage',
+    modelId: 'reranker-3',
+    success: false,
+    error: "This model ID isn't supported by Voyage AI.",
+    supportedModels: ['rerank-3', 'rerank-3-lite', 'rerank-lite-1']
+  });
 
   let autocompleteTestRequests = 0;
   const autocompleteTestMessages = [];

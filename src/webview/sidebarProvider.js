@@ -702,8 +702,23 @@ class SidebarProvider {
       }
       sendResult(true, { message: 'Chat request succeeded.' });
     } catch (error) {
+      const errorMessage = String(error.message || 'The model test request failed.').slice(0, 500);
+      const supportedModels = parseSupportedModelsError(errorMessage);
+      const providerLabels = {
+        openai: 'OpenAI',
+        anthropic: 'Anthropic',
+        gemini: 'Google Gemini',
+        openrouter: 'OpenRouter',
+        voyage: 'Voyage AI',
+        cohere: 'Cohere',
+        jina: 'Jina AI',
+        ollama: 'Ollama'
+      };
       sendResult(false, {
-        error: String(error.message || 'The model test request failed.').slice(0, 500)
+        error: supportedModels.length
+          ? `This model ID isn't supported by ${providerLabels[result.provider] || result.provider}.`
+          : errorMessage,
+        supportedModels
       });
     }
   }
@@ -1418,6 +1433,26 @@ class SidebarProvider {
       .replace(/\{\{scriptUri\}\}/g, jsUri.toString());
     return html;
   }
+}
+
+function parseSupportedModelsError(errorMessage) {
+  const jsonStart = errorMessage.indexOf('{');
+  if (jsonStart < 0) return [];
+
+  let response;
+  try {
+    response = JSON.parse(errorMessage.slice(jsonStart));
+  } catch {
+    return [];
+  }
+
+  const detail = typeof response.detail === 'string' ? response.detail : '';
+  if (!/model .+ is not supported/i.test(detail)) return [];
+
+  const listMatch = detail.match(/supported models are\s*\[([^\]]*)\]/i);
+  if (!listMatch) return [];
+
+  return Array.from(listMatch[1].matchAll(/['"]([^'"]+)['"]/g), (match) => match[1]);
 }
 
 export { SidebarProvider };

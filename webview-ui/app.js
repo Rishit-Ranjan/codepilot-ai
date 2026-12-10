@@ -2439,7 +2439,11 @@
         modelIdTestStatus.className = `cp-model-test-result ${msg.success ? 'cp-model-test-success' : 'cp-model-test-error'}`;
         modelIdTestStatus.textContent = msg.success
           ? `${msg.provider} accepted model "${msg.modelId}". ${msg.message || 'Test request succeeded.'}`
-          : `Model test failed: ${msg.error || 'The provider rejected the test request.'}`;
+          : `Model test failed: ${msg.error || 'The provider rejected the test request.'}${
+              Array.isArray(msg.supportedModels) && msg.supportedModels.length
+                ? `\nTry one of these supported model IDs: ${msg.supportedModels.join(', ')}`
+                : ''
+            }`;
         break;
       }
 

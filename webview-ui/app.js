@@ -1971,6 +1971,14 @@
       'Optional — leave blank and click Save Model to auto-load all available models for this provider, or load/enter a specific model ID.';
   }
 
+  function formatModelCatalogError(error) {
+    const status = String(error || '').match(/model list request failed \((\d{3})\)/i)?.[1];
+    if (status === '404') {
+      return "The provider's model catalog endpoint returned 404. This doesn't mean the model ID is invalid. Check the API Base URL, enter the ID manually, then use Test Model ID.";
+    }
+    return `${error} You can still enter a model ID manually.`;
+  }
+
   function updateModelIdPlaceholder(provider) {
     const slugInput = document.getElementById('field-model-slug');
     if (provider === 'voyage') {
@@ -2398,7 +2406,7 @@
         loadModelsButton.disabled = false;
         loadModelsButton.textContent = 'Load Models';
         if (msg.error) {
-          modelCatalogStatus.textContent = `${msg.error} You can still enter a model ID manually.`;
+          modelCatalogStatus.textContent = formatModelCatalogError(msg.error);
           break;
         }
 

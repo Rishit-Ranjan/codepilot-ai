@@ -53,7 +53,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
 3. Open **Extensions**.
 4. Open the Extensions menu and select **Install from VSIX...**.
 5. Choose the downloaded `.vsix` file.
-6. Reload VS Code after installation (if prompted): If the CodePilot view is   blank
+6. Reload VS Code after installation (if prompted): If the CodePilot view is blank
      - especially after reinstalling while it's in secondary side bar
      - run **Developer: Reload Window** from the Command Palette.
 

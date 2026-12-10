@@ -24,8 +24,8 @@
   ],
   "icon": "media/codepilot-ai-icon.png",
   "activationEvents": [
-    "onStartupFinished",
-    "onView:codepilot.chatView"
+    "onStartupFinished"
+    
   ],
   "main": "./src/extension.js",
   "contributes": {

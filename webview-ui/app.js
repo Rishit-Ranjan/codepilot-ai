@@ -8,8 +8,10 @@
   let attachedContext = [];
   let attachedSkills = [];
   let attachedImages = [];
+  let attachedVideos = [];
+  let isProcessingVideo = false;
   const pendingChatMessages = [];
-  const imagePreviewsByClientMessageId = new Map();
+  const mediaPreviewsByClientMessageId = new Map();
   let isStreaming = false;
   let pendingChatQueueCount = 0;
   let streamingMsgId = null;
@@ -891,7 +893,12 @@
   }
 
   function renderContextChips() {
-    if (attachedContext.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0) {
+    if (
+      attachedContext.length === 0 &&
+      attachedSkills.length === 0 &&
+      attachedImages.length === 0 &&
+      attachedVideos.length === 0
+    ) {
       contextChipsEl.classList.add('hidden');
       contextChipsEl.innerHTML = '';
       return;
@@ -930,7 +937,19 @@
     `
       )
       .join('');
-    contextChipsEl.innerHTML = contextItems + skillItems + imageItems;
+    const videoItems = attachedVideos
+      .map((video, idx) => `
+        <span class="cp-image-chip">
+          <button class="cp-video-thumb-button" data-view-attached-video="${idx}" title="Preview ${escapeHtml(video.name)}" aria-label="Preview ${escapeHtml(video.name)}">
+            <span aria-hidden="true">&#127909;</span>
+          </button>
+          <span class="cp-image-name">${escapeHtml(video.name)}</span>
+          <span class="cp-muted">${formatVideoDuration(video.duration)}</span>
+          <button data-rm-video="${idx}" title="Remove video" aria-label="Remove ${escapeHtml(video.name)}">&times;</button>
+        </span>
+      `)
+      .join('');
+    contextChipsEl.innerHTML = contextItems + skillItems + imageItems + videoItems;
 
     contextChipsEl.querySelectorAll('button[data-rm-chip]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -956,13 +975,39 @@
         openImageViewer(attachedImages[Number(btn.dataset.viewAttachedImage)]);
       });
     });
+    contextChipsEl.querySelectorAll('button[data-rm-video]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [removed] = attachedVideos.splice(Number(btn.dataset.rmVideo), 1);
+        if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+        renderContextChips();
+      });
+    });
+    contextChipsEl.querySelectorAll('button[data-view-attached-video]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openVideoViewer(attachedVideos[Number(btn.dataset.viewAttachedVideo)]);
+      });
+    });
   }
 
   const imageFileInput = document.getElementById('image-file-input');
   const MAX_IMAGE_COUNT = 4;
   const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
   const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+  const MAX_VIDEO_DURATION_SECONDS = 120;
+  const MAX_VIDEO_FRAME_COUNT = 4;
   const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  const ALLOWED_VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
+
+  function formatVideoDuration(seconds) {
+    const safeSeconds = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
+    return `${Math.floor(safeSeconds / 60)}:${String(safeSeconds % 60).padStart(2, '0')}`;
+  }
+
+  function getBase64ByteLength(data) {
+    const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+    return Math.floor(data.length * 3 / 4) - padding;
+  }
 
   function readImageFile(file, fallbackName = 'pasted-image') {
     return new Promise((resolve, reject) => {
@@ -993,7 +1038,11 @@
       return;
     }
 
-    let totalBytes = attachedImages.reduce((total, image) => total + image.size, 0);
+    let totalBytes = attachedImages.reduce((total, image) => total + image.size, 0) +
+      attachedVideos.reduce((total, video) => total + video.frames.reduce(
+        (frameTotal, frame) => frameTotal + getBase64ByteLength(frame.data),
+        0
+      ), 0);
     for (const file of files) {
       if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
         showToast(`"${file.name || fallbackNamePrefix}" is not a supported image. Use PNG, JPEG, WebP, or GIF.`);
@@ -1026,6 +1075,185 @@
     renderContextChips();
   }
 
+  function waitForMediaEvent(video, successEvent) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timed out while reading the video.')), 10000);
+      const cleanup = () => {
+        clearTimeout(timeout);
+        video.removeEventListener(successEvent, onSuccess);
+        video.removeEventListener('error', onError);
+      };
+      const onSuccess = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error('This video could not be decoded. Try an MP4 or WebM file.'));
+      };
+      video.addEventListener(successEvent, onSuccess, { once: true });
+      video.addEventListener('error', onError, { once: true });
+    });
+  }
+
+  function seekVideo(video, time) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timed out while sampling video frames.')), 10000);
+      const cleanup = () => {
+        clearTimeout(timeout);
+        video.removeEventListener('seeked', onSeeked);
+        video.removeEventListener('error', onError);
+      };
+      const onSeeked = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error('This video could not be decoded. Try an MP4 or WebM file.'));
+      };
+      video.addEventListener('seeked', onSeeked, { once: true });
+      video.addEventListener('error', onError, { once: true });
+      video.currentTime = time;
+    });
+  }
+
+  function canvasToBlob(canvas) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('Could not extract a frame from the video.'));
+      }, 'image/jpeg', 0.72);
+    });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        const dataUrl = String(reader.result || '');
+        const separator = dataUrl.indexOf(',');
+        if (separator < 0) reject(new Error('Could not encode a sampled video frame.'));
+        else resolve(dataUrl.slice(separator + 1));
+      }, { once: true });
+      reader.addEventListener('error', () => reject(new Error('Could not encode a sampled video frame.')), { once: true });
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function sampleVideoFrames(file) {
+    const previewUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'metadata';
+    video.src = previewUrl;
+    try {
+      await waitForMediaEvent(video, 'loadedmetadata');
+      if (!Number.isFinite(video.duration) || video.duration <= 0 || video.duration > MAX_VIDEO_DURATION_SECONDS) {
+        throw new Error('Videos must be 2 minutes or shorter.');
+      }
+      if (!video.videoWidth || !video.videoHeight) {
+        throw new Error('This video has no readable video frames.');
+      }
+
+      const frameCount = Math.min(MAX_VIDEO_FRAME_COUNT, Math.max(1, Math.ceil(video.duration / 15)));
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Could not prepare video frames for analysis.');
+
+      const frames = [];
+      for (let index = 0; index < frameCount; index += 1) {
+        const time = video.duration * (index + 0.5) / frameCount;
+        await seekVideo(video, time);
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await canvasToBlob(canvas);
+        frames.push({
+          name: `${file.name} frame ${index + 1} at ${formatVideoDuration(time)}`,
+          mimeType: 'image/jpeg',
+          data: await blobToBase64(blob),
+          isVideoFrame: true,
+          videoTimestamp: time
+        });
+      }
+
+      return {
+        name: file.name,
+        previewUrl,
+        duration: video.duration,
+        frameCount,
+        frames
+      };
+    } catch (error) {
+      URL.revokeObjectURL(previewUrl);
+      throw error;
+    } finally {
+      video.removeAttribute('src');
+      video.load();
+    }
+  }
+
+  document.getElementById('btn-attach-video').addEventListener('click', () => {
+    document.getElementById('video-file-input').click();
+  });
+  document.getElementById('video-file-input').addEventListener('change', async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (isProcessingVideo) {
+      showToast('A video is already being processed.');
+      return;
+    }
+    if (attachedVideos.length > 0) {
+      showToast('Attach one video per message.');
+      return;
+    }
+    if (!ALLOWED_VIDEO_TYPES.has(file.type)) {
+      showToast('Use a browser-compatible MP4 or WebM video.');
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_VIDEO_BYTES) {
+      showToast('Videos must be 20 MB or smaller.');
+      return;
+    }
+    isProcessingVideo = true;
+    showToast('Preparing video frames...', true);
+    try {
+      const video = await sampleVideoFrames(file);
+      if (attachedImages.length + video.frames.length > 8) {
+        URL.revokeObjectURL(video.previewUrl);
+        showToast('This video leaves room for up to 4 regular images.');
+        return;
+      }
+      const frameSizes = video.frames.map((frame) => getBase64ByteLength(frame.data));
+      if (frameSizes.some((size) => size > MAX_IMAGE_BYTES)) {
+        URL.revokeObjectURL(video.previewUrl);
+        showToast('A sampled video frame exceeded the 4 MB image limit.');
+        return;
+      }
+      const frameBytes = frameSizes.reduce((total, size) => total + size, 0);
+      const imageBytes = attachedImages.reduce((total, image) => total + image.size, 0);
+      if (frameBytes + imageBytes > MAX_TOTAL_IMAGE_BYTES) {
+        URL.revokeObjectURL(video.previewUrl);
+        showToast('The sampled video frames and images must total 8 MB or less.');
+        return;
+      }
+      attachedVideos.push(video);
+      renderContextChips();
+      showToast(`Video ready: ${video.frameCount} frames sampled. Audio is not included.`);
+    } catch (error) {
+      showToast(error.message || 'Could not process this video.');
+    } finally {
+      isProcessingVideo = false;
+      if (toastMessageEl.textContent === 'Preparing video frames...') {
+        toastEl.classList.add('hidden');
+      }
+    }
+  });
+
   document.getElementById('btn-attach-image').addEventListener('click', () => imageFileInput.click());
   imageFileInput.addEventListener('change', async () => {
     const files = Array.from(imageFileInput.files || []);
@@ -1057,34 +1285,51 @@
 
   // Send logic
   function sendCurrentMessage(includeActiveFile = false) {
+    if (isProcessingVideo) {
+      showToast('Wait for video processing to finish before sending.');
+      return;
+    }
     const text = chatInput.value.trim();
     const attachments = [...attachedContext];
     if (includeActiveFile && !attachments.some((a) => a.provider === 'current_file')) {
       attachments.push({ provider: 'current_file', label: 'Current File' });
     }
-    if (!text && attachments.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0) return;
+    if (!text && attachments.length === 0 && attachedSkills.length === 0 && attachedImages.length === 0 && attachedVideos.length === 0) return;
 
     const clientMessageId = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     const imagePreviews = attachedImages.map(({ name, previewUrl }) => ({ name, previewUrl }));
+    const videoPreviews = attachedVideos.map(({ name, previewUrl, duration, frameCount }) => ({
+      name, previewUrl, duration, frameCount
+    }));
     const sessionId = appState?.activeSession?.id;
-    imagePreviewsByClientMessageId.set(clientMessageId, imagePreviews);
+    mediaPreviewsByClientMessageId.set(clientMessageId, { images: imagePreviews, videos: videoPreviews });
     pendingChatMessages.push({
       clientMessageId,
       sessionId,
-      text,
+      role: 'user',
+      content: text,
       attachments: [
         ...attachments.map((attachment) => ({ provider: attachment.provider, label: attachment.label })),
-        ...imagePreviews.map((image) => ({ provider: 'image', label: image.name }))
+        ...imagePreviews.map((image) => ({ provider: 'image', label: image.name })),
+        ...videoPreviews.map((video) => ({ provider: 'video', label: video.name }))
       ],
       images: imagePreviews,
+      videos: videoPreviews,
       skillIds: attachedSkills.map((skill) => skill.id),
       mode: appState?.mode || 'chat',
       queueState: 'queued'
     });
     chatInput.value = '';
     attachedContext = [];
-    const imageAttachments = attachedImages.map(({ name, mimeType, data }) => ({ name, mimeType, data }));
+    const imageAttachments = [
+      ...attachedImages.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
+      ...attachedVideos.flatMap((video) => video.frames)
+    ];
+    const videoAttachments = attachedVideos.map(({ name, duration, frameCount }) => ({
+      name, duration, frameCount
+    }));
     attachedImages = [];
+    attachedVideos = [];
     const skillIds = attachedSkills.map((skill) => skill.id);
     attachedSkills = [];
     renderContextChips();
@@ -1096,6 +1341,7 @@
       text,
       attachments,
       imageAttachments,
+      videoAttachments,
       skillIds,
       sessionId,
       mode: appState?.mode
@@ -1104,13 +1350,28 @@
 
   const imageViewer = document.getElementById('modal-image-viewer');
   const imageViewerImage = document.getElementById('image-viewer-image');
+  const imageViewerVideo = document.getElementById('image-viewer-video');
   const imageViewerTitle = document.getElementById('image-viewer-title');
 
   function openImageViewer(image) {
     if (!image?.previewUrl) return;
+    imageViewerVideo.pause();
+    imageViewerVideo.classList.add('hidden');
+    imageViewerVideo.removeAttribute('src');
+    imageViewerImage.classList.remove('hidden');
     imageViewerImage.src = image.previewUrl;
     imageViewerImage.alt = image.name || 'Attached image';
     imageViewerTitle.textContent = image.name || 'Image preview';
+    imageViewer.classList.remove('hidden');
+  }
+
+  function openVideoViewer(video) {
+    if (!video?.previewUrl) return;
+    imageViewerImage.removeAttribute('src');
+    imageViewerImage.classList.add('hidden');
+    imageViewerVideo.src = video.previewUrl;
+    imageViewerVideo.classList.remove('hidden');
+    imageViewerTitle.textContent = `${video.name} · ${formatVideoDuration(video.duration)}`;
     imageViewer.classList.remove('hidden');
   }
 
@@ -1118,6 +1379,9 @@
     imageViewer.classList.add('hidden');
     imageViewerImage.removeAttribute('src');
     imageViewerImage.alt = '';
+    imageViewerVideo.pause();
+    imageViewerVideo.removeAttribute('src');
+    imageViewerVideo.classList.add('hidden');
   }
 
   document.getElementById('btn-close-image-viewer').addEventListener('click', closeImageViewer);
@@ -1285,7 +1549,7 @@
     const pendingMessages = pendingChatMessages.filter(
       (message) => !message.sessionId || message.sessionId === activeSession?.id
     );
-    const imagePreviewsForView = new Map();
+    const mediaPreviewsForView = new Map();
     let imagePreviewIndex = 0;
     const hasActiveStream = Boolean(
       isStreaming && streamingMsgId && activeSession?.id === streamingSessionId
@@ -1314,14 +1578,23 @@
         const status = m.isPending
           ? (m.queueState === 'sending' ? 'Sending' : 'Queued')
           : m.interrupted ? 'Stopped' : m.incomplete ? 'Incomplete' : '';
-        const imagePreviews = m.isPending
-          ? m.images
-          : imagePreviewsByClientMessageId.get(m.clientMessageId) || [];
+        const mediaPreviews = m.isPending
+          ? { images: m.images, videos: m.videos }
+          : mediaPreviewsByClientMessageId.get(m.clientMessageId) || { images: [], videos: [] };
+        const imagePreviews = mediaPreviews.images || [];
         const imageMarkup = imagePreviews.length
           ? `<div class="cp-message-images">${imagePreviews.map((image) => {
               const previewId = String(imagePreviewIndex++);
-              imagePreviewsForView.set(previewId, image);
+              mediaPreviewsForView.set(previewId, { type: 'image', media: image });
               return `<button class="cp-message-image-button" data-view-message-image="${previewId}" title="View ${escapeHtml(image.name)}" aria-label="View ${escapeHtml(image.name)}"><img class="cp-message-image" src="${escapeHtml(image.previewUrl)}" alt="${escapeHtml(image.name)}" /></button>`;
+            }).join('')}</div>`
+          : '';
+        const videoPreviews = mediaPreviews.videos || [];
+        const videoMarkup = videoPreviews.length
+          ? `<div class="cp-message-images">${videoPreviews.map((video) => {
+              const previewId = String(imagePreviewIndex++);
+              mediaPreviewsForView.set(previewId, { type: 'video', media: video });
+              return `<button class="cp-message-video-button" data-view-message-image="${previewId}" title="Play ${escapeHtml(video.name)}" aria-label="Play ${escapeHtml(video.name)}"><span class="cp-video-play" aria-hidden="true">&#9654;</span><span class="cp-video-card-text"><strong>${escapeHtml(video.name)}</strong><span>${formatVideoDuration(video.duration)} · ${video.frameCount} sampled frames</span></span></button>`;
             }).join('')}</div>`
           : '';
         return `
@@ -1339,7 +1612,7 @@
                 </button>`}
               </span>
             </div>
-            <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}</div>
+            <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}${videoMarkup}</div>
           </div>
         `;
       };
@@ -1360,7 +1633,9 @@
     bindCodeButtons(chatMessagesEl);
     chatMessagesEl.querySelectorAll('button[data-view-message-image]').forEach((button) => {
       button.addEventListener('click', () => {
-        openImageViewer(imagePreviewsForView.get(button.dataset.viewMessageImage));
+        const selected = mediaPreviewsForView.get(button.dataset.viewMessageImage);
+        if (selected?.type === 'video') openVideoViewer(selected.media);
+        else openImageViewer(selected?.media);
       });
     });
     chatMessagesEl.querySelectorAll('button[data-del-msg]').forEach((btn) => {
@@ -2909,11 +3184,11 @@
           );
           if (pendingIndex !== -1) {
             pendingChatMessages.splice(pendingIndex, 1);
-            const previews = imagePreviewsByClientMessageId.get(msg.clientMessageId) || [];
-            for (const image of previews) {
-              if (image.previewUrl) URL.revokeObjectURL(image.previewUrl);
+            const previews = mediaPreviewsByClientMessageId.get(msg.clientMessageId) || { images: [], videos: [] };
+            for (const preview of [...previews.images, ...previews.videos]) {
+              if (preview.previewUrl) URL.revokeObjectURL(preview.previewUrl);
             }
-            imagePreviewsByClientMessageId.delete(msg.clientMessageId);
+            mediaPreviewsByClientMessageId.delete(msg.clientMessageId);
             renderMessages();
           }
         }

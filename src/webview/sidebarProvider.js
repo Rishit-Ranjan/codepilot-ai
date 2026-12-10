@@ -5,7 +5,7 @@ import { join } from 'path';
 import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
 
-const MAX_IMAGE_COUNT = 4;
+const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -13,7 +13,7 @@ const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'i
 function validateImageAttachments(input) {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > MAX_IMAGE_COUNT) {
-    throw new Error(`Attach up to ${MAX_IMAGE_COUNT} images per message.`);
+    throw new Error(`This message contains too many image attachments or sampled video frames (maximum ${MAX_IMAGE_COUNT}).`);
   }
 
   let totalBytes = 0;
@@ -44,8 +44,55 @@ function validateImageAttachments(input) {
     const name = typeof image.name === 'string'
       ? image.name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160)
       : '';
-    return { name: name || 'image', mimeType: image.mimeType, data };
+    if (
+      image.isVideoFrame === true &&
+      (!Number.isFinite(image.videoTimestamp) || image.videoTimestamp < 0 || image.videoTimestamp > 120)
+    ) {
+      throw new Error('An attached video frame has an invalid timestamp.');
+    }
+    return {
+      name: name || 'image',
+      mimeType: image.mimeType,
+      data,
+      ...(image.isVideoFrame === true
+        ? { isVideoFrame: true, videoTimestamp: image.videoTimestamp }
+        : {})
+    };
   });
+}
+
+function validateVideoAttachments(input, imageAttachments) {
+  const videoFrames = imageAttachments.filter((image) => image.isVideoFrame);
+  if (input === undefined) {
+    if (videoFrames.length > 0) throw new Error('Video frames were received without video metadata.');
+    return [];
+  }
+  if (!Array.isArray(input) || input.length > 1) {
+    throw new Error('Attach one video per message.');
+  }
+  if (input.length === 0) {
+    if (videoFrames.length > 0) throw new Error('Video frames were received without video metadata.');
+    return [];
+  }
+  const video = input[0];
+  if (!video || typeof video !== 'object') throw new Error('Invalid video attachment.');
+  const duration = Number(video.duration);
+  const frameCount = Number(video.frameCount);
+  if (
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    duration > 120 ||
+    !Number.isInteger(frameCount) ||
+    frameCount < 1 ||
+    frameCount > 4 ||
+    videoFrames.length !== frameCount
+  ) {
+    throw new Error('Video must be 2 minutes or shorter and include 1-4 sampled frames.');
+  }
+  const name = typeof video.name === 'string'
+    ? video.name.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 160)
+    : '';
+  return [{ name: name || 'video', duration, frameCount }];
 }
 
 class SidebarProvider {
@@ -1016,6 +1063,7 @@ class SidebarProvider {
     const userText = String(msg.text || '').trim();
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
     const imageAttachments = validateImageAttachments(msg.imageAttachments);
+    const videoAttachments = validateVideoAttachments(msg.videoAttachments, imageAttachments);
     if (!userText && attachments.length === 0 && imageAttachments.length === 0) return;
 
     const abortController = new AbortController();
@@ -1029,7 +1077,10 @@ class SidebarProvider {
       content: userText,
       attachments: [
         ...attachments.map((a) => ({ provider: a.provider, label: a.label })),
-        ...imageAttachments.map((image) => ({ provider: 'image', label: image.name }))
+        ...imageAttachments
+          .filter((image) => !image.isVideoFrame)
+          .map((image) => ({ provider: 'image', label: image.name })),
+        ...videoAttachments.map((video) => ({ provider: 'video', label: video.name }))
       ],
       ...(typeof msg.clientMessageId === 'string' ? { clientMessageId: msg.clientMessageId.slice(0, 100) } : {}),
       skillIds: Array.isArray(msg.skillIds) ? msg.skillIds : [],
@@ -1130,13 +1181,27 @@ class SidebarProvider {
       const lastUserMessage = [...llmMessages].reverse().find((message) => message.role === 'user');
       if (lastUserMessage) {
         const text = typeof lastUserMessage.content === 'string' ? lastUserMessage.content : '';
+        const videoContext = videoAttachments.map((video) =>
+          `Video attached: ${video.name} (${video.duration.toFixed(1)} seconds), analyzed using ${video.frameCount} sampled frames. Audio is not included.`
+        );
+        let frameIndex = 0;
+        const imageParts = imageAttachments.flatMap((image) => {
+          if (!image.isVideoFrame) {
+            return [{ type: 'image', mimeType: image.mimeType, data: image.data }];
+          }
+          frameIndex += 1;
+          const timestamp = Math.floor(image.videoTimestamp);
+          const timestampLabel = `${Math.floor(timestamp / 60)}:${String(timestamp % 60).padStart(2, '0')}`;
+          return [
+            { type: 'text', text: `Frame ${frameIndex} of video ${videoAttachments[0]?.name || 'attachment'} at ${timestampLabel}:` },
+            { type: 'image', mimeType: image.mimeType, data: image.data }
+          ];
+        });
         lastUserMessage.content = [
-          ...(text ? [{ type: 'text', text }] : []),
-          ...imageAttachments.map((image) => ({
-            type: 'image',
-            mimeType: image.mimeType,
-            data: image.data
-          }))
+          ...(text || videoContext.length > 0
+            ? [{ type: 'text', text: [text, ...videoContext].filter(Boolean).join('\n\n') }]
+            : []),
+          ...imageParts
         ];
       }
     }
@@ -1604,5 +1669,5 @@ function parseProviderErrorPayload(errorMessage) {
   }
 }
 
-export { SidebarProvider, validateImageAttachments };
+export { SidebarProvider, validateImageAttachments, validateVideoAttachments };
 export default { SidebarProvider };

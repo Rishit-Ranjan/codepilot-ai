@@ -11,7 +11,11 @@ import { SessionManager } from '../src/core/sessionManager.js';
 import { CodebaseIndexer } from '../src/indexing/codebaseIndexer.js';
 import { LLMClient } from '../src/llm/llmClient.js';
 import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
-import { SidebarProvider, validateImageAttachments } from '../src/webview/sidebarProvider.js';
+import {
+  SidebarProvider,
+  validateImageAttachments,
+  validateVideoAttachments
+} from '../src/webview/sidebarProvider.js';
 import { ContextProviderService } from '../src/context/contextProviders.js';
 import { buildCliInput, buildCliInvocation, formatCliError, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
 import { CliSessionManager } from '../src/cli/cliSessionManager.js';
@@ -312,7 +316,39 @@ async function run() {
   );
   assert.throws(() => validateImageAttachments([{ mimeType: 'image/svg+xml', data: 'aGVsbG8=' }]), /Unsupported image type/);
   assert.throws(() => validateImageAttachments([{ mimeType: 'image/png', data: 'not-base64' }]), /invalid or oversized/);
-  assert.throws(() => validateImageAttachments(Array(5).fill({})), /up to 4 images/);
+  const validVideoFrame = validateImageAttachments([
+    { name: 'clip.mp4 frame 1', mimeType: 'image/jpeg', data: 'aGVsbG8=', isVideoFrame: true, videoTimestamp: 4 }
+  ]);
+  assert.deepStrictEqual(
+    validateVideoAttachments([{ name: 'clip.mp4', duration: 12, frameCount: 1 }], validVideoFrame),
+    [{ name: 'clip.mp4', duration: 12, frameCount: 1 }]
+  );
+  assert.throws(
+    () => validateVideoAttachments([{ name: 'clip.mp4', duration: 12, frameCount: 2 }], validVideoFrame),
+    /include 1-4 sampled frames/
+  );
+  assert.throws(
+    () => validateVideoAttachments([], validVideoFrame),
+    /without video metadata/
+  );
+  assert.throws(
+    () => validateVideoAttachments(undefined, validVideoFrame),
+    /without video metadata/
+  );
+  assert.throws(
+    () => validateImageAttachments([
+      { name: 'clip.mp4 frame', mimeType: 'image/jpeg', data: 'aGVsbG8=', isVideoFrame: true }
+    ]),
+    /invalid timestamp/
+  );
+  assert.throws(
+    () => validateVideoAttachments([{ name: 'clip.mp4', duration: 121, frameCount: 1 }], validVideoFrame),
+    /include 1-4 sampled frames/
+  );
+  assert.throws(
+    () => validateImageAttachments(Array(9).fill({ mimeType: 'image/png', data: 'aGVsbG8=' })),
+    /maximum 8/
+  );
   const oversizedImageData = Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64');
   assert.throws(
     () => validateImageAttachments([{ mimeType: 'image/png', data: oversizedImageData }]),
@@ -1461,7 +1497,11 @@ async function run() {
     text: 'Debug this response',
     attachments: [],
     clientMessageId: 'client-image-test',
-    imageAttachments: [{ name: 'pasted-image.png', mimeType: 'image/png', data: 'aGVsbG8=' }],
+    imageAttachments: [
+      { name: 'pasted-image.png', mimeType: 'image/png', data: 'aGVsbG8=' },
+      { name: 'clip.mp4 frame 1', mimeType: 'image/jpeg', data: 'aGVsbG8=', isVideoFrame: true, videoTimestamp: 4 }
+    ],
+    videoAttachments: [{ name: 'clip.mp4', duration: 12, frameCount: 1 }],
     skillIds: ['skill-debug']
   });
   for (let attempt = 0; attempt < 10 && !generationSignal; attempt += 1) {
@@ -1480,10 +1520,21 @@ async function run() {
     mimeType: 'image/png',
     data: 'aGVsbG8='
   });
+  assert.match(imageTurnMessage.content[0].text, /12\.0 seconds.*1 sampled frames/s);
+  assert.match(imageTurnMessage.content[2].text, /Frame 1 of video clip\.mp4 at 0:04/);
+  assert.deepStrictEqual(imageTurnMessage.content[3], {
+    type: 'image',
+    mimeType: 'image/jpeg',
+    data: 'aGVsbG8='
+  });
   assert.strictEqual(chatSession.messages[0].clientMessageId, 'client-image-test');
   assert.deepStrictEqual(chatSession.messages[0].attachments[0], {
     provider: 'image',
     label: 'pasted-image.png'
+  });
+  assert.deepStrictEqual(chatSession.messages[0].attachments[1], {
+    provider: 'video',
+    label: 'clip.mp4'
   });
   assert.strictEqual(JSON.stringify(chatSession.messages[0]).includes('aGVsbG8='), false);
   await chatProvider._handleMessage({ type: 'switchSession', sessionId: 'other-chat-session' });

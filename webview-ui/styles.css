@@ -470,6 +470,21 @@ textarea:focus-visible,
   cursor: zoom-in;
 }
 
+.cp-video-thumb-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--vscode-toolbar-hoverBackground, rgba(127, 127, 127, 0.18));
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 19px;
+}
+
 .cp-image-thumb {
   display: block;
   width: 42px;
@@ -535,6 +550,52 @@ textarea:focus-visible,
   object-fit: contain;
 }
 
+.cp-message-video-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  max-width: min(320px, 100%);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cp-video-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.cp-video-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cp-video-card-text strong,
+.cp-video-card-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-video-card-text span {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
 .cp-queued-label {
   color: var(--fg-muted);
   font-size: 10px;
@@ -554,6 +615,13 @@ textarea:focus-visible,
   max-width: 100%;
   max-height: calc(96vh - 75px);
   object-fit: contain;
+}
+
+.cp-image-viewer video {
+  display: block;
+  max-width: 100%;
+  max-height: calc(96vh - 75px);
+  background: #000;
 }
 
 .cp-input-wrap {

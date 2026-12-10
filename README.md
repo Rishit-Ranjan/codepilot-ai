@@ -24,7 +24,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
   - Rules
   - Indexed codebase
   - Indexed documentation
-- **Image attachments** in chat (PNG, JPEG, WebP, or GIF; up to 4 images, 4 MB each, and 8 MB total per message)
+- **Image and video attachments** in chat; videos are analyzed as up to 4 sampled frames (no audio)
 - **Local codebase indexing** with `.gitignore` support, symbol extraction, BM25 search, and optional embeddings
 - **Documentation indexing** for local Markdown/text files and URLs
 - **Reusable skills** with custom instructions and trigger phrases
@@ -81,7 +81,7 @@ To include workspace context, type `@` in the composer or use the **@** button. 
 
 To attach the active editor file without opening the context menu, use **Active file** or press `Ctrl+Enter`.
 
-Use the image button beside the `@` button or paste an image from the clipboard into the chat bar to attach images to a message. Previews appear before sending; click a preview to enlarge it. Queued prompts show their text and image previews in the conversation while they wait. Image support depends on the selected model and provider. Image data is sent to that provider for the current request, but only image names—not image data—are saved in chat history, so previews are available only in the current webview session.
+Use the image or video button beside the `@` button to add media. You can also paste images from the clipboard. Images support PNG, JPEG, WebP, or GIF (up to 4 still images, 4 MB each, and 8 MB total). Videos support browser-compatible MP4 and WebM files up to 20 MB and 2 minutes; CodePilot samples up to 4 frames and sends them to the selected vision model. Video audio is not sent. Video analysis therefore depends on the model's image/vision support. Click a preview to enlarge it or play the clip. Queued prompts show their text and media previews while they wait. Media data is sent to the provider for the current request, but only attachment names—not image or video bytes—are saved in chat history. Previews are available only in the current webview session.
 
 ## External CLI
 

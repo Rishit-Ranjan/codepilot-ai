@@ -953,7 +953,7 @@
   const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
   const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
-  function readImageFile(file) {
+  function readImageFile(file, fallbackName = 'pasted-image') {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.addEventListener('load', () => {
@@ -964,7 +964,7 @@
           return;
         }
         resolve({
-          name: file.name,
+          name: file.name || fallbackName,
           mimeType: file.type,
           data: dataUrl.slice(separator + 1),
           size: file.size
@@ -975,12 +975,7 @@
     });
   }
 
-  document.getElementById('btn-attach-image').addEventListener('click', () => imageFileInput.click());
-  imageFileInput.addEventListener('change', async () => {
-    const files = Array.from(imageFileInput.files || []);
-    imageFileInput.value = '';
-    if (!files.length) return;
-
+  async function addImageFiles(files, fallbackNamePrefix = 'image') {
     if (attachedImages.length + files.length > MAX_IMAGE_COUNT) {
       showToast(`Attach up to ${MAX_IMAGE_COUNT} images per message.`);
       return;
@@ -988,13 +983,13 @@
 
     let totalBytes = attachedImages.reduce((total, image) => total + image.size, 0);
     const newImages = [];
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
       if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-        showToast(`"${file.name}" is not a supported image. Use PNG, JPEG, WebP, or GIF.`);
+        showToast(`"${file.name || fallbackNamePrefix}" is not a supported image. Use PNG, JPEG, WebP, or GIF.`);
         return;
       }
       if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
-        showToast(`"${file.name}" is empty or larger than 4 MB.`);
+        showToast(`"${file.name || fallbackNamePrefix}" is empty or larger than 4 MB.`);
         return;
       }
       totalBytes += file.size;
@@ -1003,7 +998,7 @@
         return;
       }
       try {
-        newImages.push(await readImageFile(file));
+        newImages.push(await readImageFile(file, `${fallbackNamePrefix}-${index + 1}`));
       } catch (error) {
         showToast(error.message || 'Could not read the selected image.');
         return;
@@ -1011,6 +1006,25 @@
     }
     attachedImages.push(...newImages);
     renderContextChips();
+  }
+
+  document.getElementById('btn-attach-image').addEventListener('click', () => imageFileInput.click());
+  imageFileInput.addEventListener('change', async () => {
+    const files = Array.from(imageFileInput.files || []);
+    imageFileInput.value = '';
+    if (!files.length) return;
+    await addImageFiles(files);
+  });
+  chatInput.addEventListener('paste', (event) => {
+    const items = Array.from(event.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (!imageFiles.length) return;
+
+    event.preventDefault();
+    void addImageFiles(imageFiles, 'pasted-image');
   });
 
   // Send logic

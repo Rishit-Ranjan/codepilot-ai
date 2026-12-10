@@ -81,7 +81,7 @@ To include workspace context, type `@` in the composer or use the **@** button. 
 
 To attach the active editor file without opening the context menu, use **Active file** or press `Ctrl+Enter`.
 
-Use the image button beside the `@` button to attach images to a chat message. Image support depends on the selected model and provider. Image data is sent to that provider for the current request, but only image names—not image data—are saved in chat history.
+Use the image button beside the `@` button or paste an image from the clipboard into the chat bar to attach images to a message. Image support depends on the selected model and provider. Image data is sent to that provider for the current request, but only image names—not image data—are saved in chat history.
 
 ## External CLI
 

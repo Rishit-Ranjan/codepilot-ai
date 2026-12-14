@@ -119,6 +119,17 @@ button { line-height: normal; }
   color: var(--fg);
 }
 
+.cp-icon-btn.is-recording {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--vscode-inputValidation-errorBackground, rgba(244, 135, 113, 0.18));
+}
+
+.cp-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.35 !important;
+}
+
 .cp-topbar-actions .cp-icon-btn {
   width: 34px;
   height: 34px;

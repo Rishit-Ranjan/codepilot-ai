@@ -122,6 +122,7 @@ class SidebarProvider {
     this._activeChatMessageId = null;
     this._chatQueue = [];
     this._chatQueueDrainPromise = null;
+    this._isEditingChatTurn = false;
     this._reindexPromise = null;
     this._reindexRoot = '';
     this._pendingApprovals = new Map();
@@ -206,7 +207,14 @@ class SidebarProvider {
           break;
 
         case 'sendMessage':
+          if (this._isEditingChatTurn) {
+            throw new Error('Wait for the prompt edit to finish before sending another message.');
+          }
           await this._enqueueChatTurn(msg);
+          break;
+
+        case 'editAndResend':
+          await this._editAndResendMessage(msg);
           break;
 
         case 'stopGeneration':
@@ -574,6 +582,7 @@ class SidebarProvider {
     } catch (err) {
       this.postMessage({
         type: 'errorToast',
+        ...(typeof msg.clientMessageId === 'string' ? { clientMessageId: msg.clientMessageId } : {}),
         message: err.message || 'An unexpected error occurred.'
       });
     }
@@ -985,6 +994,61 @@ class SidebarProvider {
     if (!activeChatTurn) return;
     this._abortController?.abort();
     await activeChatTurn;
+  }
+
+  async _editAndResendMessage(msg) {
+    if (this._isEditingChatTurn) {
+      throw new Error('Another prompt edit is already being processed.');
+    }
+    if (this._activeChatTurn || this._chatQueue.length > 0) {
+      throw new Error('Wait for the active or queued chat messages to finish before editing a prompt.');
+    }
+    this._isEditingChatTurn = true;
+    try {
+      const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
+      const activeSession = await this._sessions.getActiveSession();
+      if (!sessionId || activeSession.id !== sessionId) {
+        throw new Error('Switch back to the chat containing this prompt before resending it.');
+      }
+
+      const session = this._sessions.getSession(sessionId);
+      const target = session?.messages?.find((message) => message.id === msg.messageId);
+      if (!target || target.role !== 'user') {
+        throw new Error('The user prompt to edit could not be found.');
+      }
+      if (Array.isArray(target.attachments) && target.attachments.length > 0) {
+        throw new Error('Prompts with attachments cannot be edited yet. Send a new message instead.');
+      }
+
+      const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+      if (
+        !text &&
+        !(Array.isArray(msg.attachments) && msg.attachments.length > 0) &&
+        !(Array.isArray(msg.imageAttachments) && msg.imageAttachments.length > 0) &&
+        !(Array.isArray(msg.videoAttachments) && msg.videoAttachments.length > 0)
+      ) {
+        throw new Error('Enter a prompt before resending.');
+      }
+
+      const originalMessage = await this._sessions.truncateMessagesFrom(sessionId, target.id);
+      await this.pushFullState();
+      this._isEditingChatTurn = false;
+      await this._enqueueChatTurn({
+        ...msg,
+        type: 'sendMessage',
+        sessionId,
+        text,
+        mode: ['chat', 'plan', 'agent'].includes(originalMessage.mode)
+          ? originalMessage.mode
+          : this._mode,
+        skillIds: [...new Set([
+          ...(Array.isArray(originalMessage.skillIds) ? originalMessage.skillIds : []),
+          ...(Array.isArray(msg.skillIds) ? msg.skillIds : [])
+        ])]
+      });
+    } finally {
+      this._isEditingChatTurn = false;
+    }
   }
 
   async _enqueueChatTurn(msg) {

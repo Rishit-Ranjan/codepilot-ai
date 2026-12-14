@@ -1208,10 +1208,62 @@ async function run() {
   assert.deepStrictEqual(sessMgr.listSessions(), []);
   assert.strictEqual(wsState._raw.has('codepilot.sessions.v1'), true);
   await sessMgr.appendMessage(s1.id, { role: 'user', content: 'Explain verifyAuthToken' });
+  await sessMgr.appendMessage(s1.id, { role: 'assistant', content: 'Original explanation' });
+  await sessMgr.appendMessage(s1.id, {
+    id: 'editable-prompt',
+    role: 'user',
+    content: 'Explain the function again'
+  });
+  await sessMgr.appendMessage(s1.id, { role: 'assistant', content: 'Later answer' });
+  const removedPrompt = await sessMgr.truncateMessagesFrom(s1.id, 'editable-prompt');
+  assert.strictEqual(removedPrompt.content, 'Explain the function again');
+  assert.deepStrictEqual(
+    s1.messages.map((message) => message.content),
+    ['Explain verifyAuthToken', 'Original explanation']
+  );
   assert.deepStrictEqual(sessMgr.listSessions().map((session) => session.id), [s1.id]);
   const s2 = await sessMgr.createSession();
   assert.notStrictEqual(s1.id, s2.id);
   assert.deepStrictEqual(sessMgr.listSessions().map((session) => session.id), [s1.id]);
+  await sessMgr.appendMessage(s1.id, {
+    id: 'edit-turn',
+    role: 'user',
+    content: 'Original prompt',
+    mode: 'plan',
+    skillIds: ['existing-skill']
+  });
+  await sessMgr.appendMessage(s1.id, { id: 'edit-turn-answer', role: 'assistant', content: 'Old answer' });
+  await sessMgr.switchSession(s1.id);
+  const editProvider = Object.create(SidebarProvider.prototype);
+  editProvider._isEditingChatTurn = false;
+  editProvider._activeChatTurn = null;
+  editProvider._chatQueue = [];
+  editProvider._mode = 'chat';
+  editProvider._sessions = sessMgr;
+  editProvider.pushFullState = async () => {};
+  let resentEdit;
+  editProvider._enqueueChatTurn = async (message) => {
+    resentEdit = message;
+    await sessMgr.appendMessage(s1.id, {
+      id: 'resent-edit',
+      role: 'user',
+      content: message.text,
+      mode: message.mode,
+      skillIds: message.skillIds
+    });
+  };
+  await editProvider._editAndResendMessage({
+    sessionId: s1.id,
+    messageId: 'edit-turn',
+    clientMessageId: 'edited-client',
+    text: 'Updated prompt',
+    skillIds: ['new-skill']
+  });
+  assert.strictEqual(resentEdit.type, 'sendMessage');
+  assert.strictEqual(resentEdit.mode, 'plan');
+  assert.deepStrictEqual(resentEdit.skillIds, ['existing-skill', 'new-skill']);
+  assert.strictEqual(s1.messages.some((message) => message.id === 'edit-turn-answer'), false);
+  assert.strictEqual(s1.messages.at(-1).content, 'Updated prompt');
   const last = sessMgr.getLastNonEmptySession();
   assert.strictEqual(last.id, s1.id);
 

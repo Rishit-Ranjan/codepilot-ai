@@ -104,6 +104,25 @@ class SessionManager {
     await this._save();
   }
 
+  async truncateMessagesFrom(sessionId, messageId) {
+    const session = this._sessions.find((s) => s.id === sessionId);
+    if (!session || !Array.isArray(session.messages)) {
+      throw new Error('The chat session for this prompt could not be found.');
+    }
+
+    const messageIndex = session.messages.findIndex((message) => message.id === messageId);
+    if (messageIndex === -1) throw new Error('The prompt to edit could not be found.');
+    const message = session.messages[messageIndex];
+    if (message.role !== 'user') throw new Error('Only user prompts can be edited.');
+
+    const editedMessage = { ...message };
+    session.messages = session.messages.slice(0, messageIndex);
+    if (messageIndex === 0) session.title = 'New Session';
+    session.updatedAt = Date.now();
+    await this._save();
+    return editedMessage;
+  }
+
   listSessions() {
     return this._sessions
       .filter((s) => Array.isArray(s.messages) && s.messages.length > 0)

@@ -24,6 +24,11 @@
   let toastTimeout = null;
   let inlineMentionActive = false;
   let inlineMentionStart = -1;
+  let editingMessage = null;
+  let draftBeforeEdit = '';
+  let dictationRecognition = null;
+  let dictationBaseText = '';
+  let dictationFinalText = '';
 
   // Cache for live-fetched model lists in the picker (keyed by provider slug)
   // { [provider]: { ts: Date.now(), models: [{id, label}] } }
@@ -60,6 +65,9 @@
   const btnHistory = document.getElementById('btn-history');
   const historyList = document.getElementById('history-list');
   const chatInput = document.getElementById('chat-input');
+  const btnSend = document.getElementById('btn-send');
+  const btnCancelEdit = document.getElementById('btn-cancel-edit');
+  const btnDictate = document.getElementById('btn-dictate');
   const contextChipsEl = document.getElementById('context-chips');
   const emptyStateEl = document.getElementById('empty-state');
   const btnLastSession = document.getElementById('btn-last-session');
@@ -1284,9 +1292,71 @@
   });
 
   // Send logic
+  function updateEditComposer() {
+    if (editingMessage) {
+      btnSend.innerHTML = '&#8629; Resend';
+      btnSend.title = 'Resend the edited prompt and replace its following conversation';
+      btnCancelEdit.classList.remove('hidden');
+    } else {
+      btnSend.innerHTML = '&#8629; Enter';
+      btnSend.title = 'Send or queue message (Enter)';
+      btnCancelEdit.classList.add('hidden');
+    }
+  }
+
+  function beginMessageEdit(message, sessionId) {
+    if (editingMessage) {
+      showToast('Cancel the current edit before editing another prompt.');
+      return;
+    }
+    if (dictationRecognition) {
+      showToast('Stop voice dictation before editing a prompt.');
+      return;
+    }
+    if (isStreaming || pendingChatQueueCount > 0) {
+      showToast('Wait for active or queued messages to finish before editing a prompt.');
+      return;
+    }
+    if ((message.attachments || []).length > 0) {
+      showToast('Prompts with attachments cannot be edited yet.');
+      return;
+    }
+
+    draftBeforeEdit = chatInput.value;
+    editingMessage = {
+      id: message.id,
+      sessionId,
+      mode: message.mode,
+      skillIds: Array.isArray(message.skillIds) ? [...message.skillIds] : []
+    };
+    chatInput.value = message.content || '';
+    updateEditComposer();
+    chatInput.focus();
+    chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+    showToast('Resending this edit replaces the reply and removes later messages in this chat.');
+  }
+
+  function cancelMessageEdit(restoreDraft = true) {
+    if (!editingMessage) return;
+    editingMessage = null;
+    if (restoreDraft) chatInput.value = draftBeforeEdit;
+    draftBeforeEdit = '';
+    updateEditComposer();
+    chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   function sendCurrentMessage(includeActiveFile = false) {
+    if (dictationRecognition) {
+      showToast('Stop voice dictation before sending the prompt.');
+      return;
+    }
     if (isProcessingVideo) {
       showToast('Wait for video processing to finish before sending.');
+      return;
+    }
+    const edit = editingMessage;
+    if (edit && edit.sessionId !== appState?.activeSession?.id) {
+      showErrorToast('Switch back to the chat containing this prompt before resending it.');
       return;
     }
     const text = chatInput.value.trim();
@@ -1301,7 +1371,12 @@
     const videoPreviews = attachedVideos.map(({ name, previewUrl, duration, frameCount }) => ({
       name, previewUrl, duration, frameCount
     }));
-    const sessionId = appState?.activeSession?.id;
+    const sessionId = edit?.sessionId || appState?.activeSession?.id;
+    const skillIds = [...new Set([
+      ...(edit?.skillIds || []),
+      ...attachedSkills.map((skill) => skill.id)
+    ])];
+    const mode = edit?.mode || appState?.mode || 'chat';
     mediaPreviewsByClientMessageId.set(clientMessageId, { images: imagePreviews, videos: videoPreviews });
     pendingChatMessages.push({
       clientMessageId,
@@ -1315,8 +1390,9 @@
       ],
       images: imagePreviews,
       videos: videoPreviews,
-      skillIds: attachedSkills.map((skill) => skill.id),
-      mode: appState?.mode || 'chat',
+      skillIds,
+      mode,
+      ...(edit ? { editedMessageId: edit.id } : {}),
       queueState: 'queued'
     });
     chatInput.value = '';
@@ -1330,21 +1406,24 @@
     }));
     attachedImages = [];
     attachedVideos = [];
-    const skillIds = attachedSkills.map((skill) => skill.id);
     attachedSkills = [];
+    editingMessage = null;
+    draftBeforeEdit = '';
+    updateEditComposer();
     renderContextChips();
     closeAllPopovers();
     renderMessages();
     vscode.postMessage({
-      type: 'sendMessage',
+      type: edit ? 'editAndResend' : 'sendMessage',
       clientMessageId,
+      ...(edit ? { messageId: edit.id } : {}),
       text,
       attachments,
       imageAttachments,
       videoAttachments,
       skillIds,
       sessionId,
-      mode: appState?.mode
+      mode
     });
   }
 
@@ -1392,7 +1471,89 @@
     if (event.key === 'Escape' && !imageViewer.classList.contains('hidden')) closeImageViewer();
   });
 
-  document.getElementById('btn-send').addEventListener('click', () => sendCurrentMessage(false));
+  function setDictationButtonActive(active) {
+    btnDictate.classList.toggle('is-recording', active);
+    btnDictate.setAttribute('aria-pressed', String(active));
+    btnDictate.setAttribute('aria-label', active ? 'Stop voice dictation' : 'Start voice dictation');
+    btnDictate.title = active
+      ? 'Stop voice dictation'
+      : 'Dictate prompt; browser speech recognition may use an online service';
+  }
+
+  function startVoiceDictation() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      showErrorToast(
+        'Voice dictation is not supported in this VS Code build. On Windows, press Win+H to dictate into the prompt.'
+      );
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    dictationRecognition = recognition;
+    dictationBaseText = chatInput.value.trimEnd();
+    dictationFinalText = '';
+    recognition.lang = navigator.language || 'en-US';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (event) => {
+      let interimText = '';
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const transcript = event.results[index][0]?.transcript?.trim() || '';
+        if (event.results[index].isFinal) {
+          dictationFinalText = `${dictationFinalText} ${transcript}`.trim();
+        } else {
+          interimText = `${interimText} ${transcript}`.trim();
+        }
+      }
+      chatInput.value = [dictationBaseText, dictationFinalText, interimText]
+        .filter(Boolean)
+        .join(' ');
+      chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+      chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    recognition.onerror = (event) => {
+      if (event.error === 'aborted') return;
+      const errorMessage = event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'Microphone access was denied. Allow microphone access for VS Code and try again.'
+        : event.error === 'audio-capture'
+          ? 'No microphone was found. Connect a microphone and try again.'
+          : event.error === 'network'
+            ? 'The speech recognition service could not be reached.'
+            : event.error === 'no-speech'
+              ? 'No speech was detected.'
+              : `Voice dictation failed (${event.error || 'unknown error'}).`;
+      showErrorToast(errorMessage);
+    };
+    recognition.onend = () => {
+      if (dictationRecognition === recognition) dictationRecognition = null;
+      setDictationButtonActive(false);
+    };
+
+    try {
+      recognition.start();
+      setDictationButtonActive(true);
+      chatInput.focus();
+    } catch (error) {
+      dictationRecognition = null;
+      setDictationButtonActive(false);
+      showErrorToast(`Could not start voice dictation: ${error.message}`);
+    }
+  }
+
+  btnDictate.addEventListener('click', () => {
+    if (dictationRecognition) {
+      try {
+        dictationRecognition.stop();
+      } catch (error) {
+        showErrorToast(`Could not stop voice dictation: ${error.message}`);
+      }
+      return;
+    }
+    startVoiceDictation();
+  });
+  btnCancelEdit.addEventListener('click', () => cancelMessageEdit());
+  btnSend.addEventListener('click', () => sendCurrentMessage(false));
   document.getElementById('btn-send-active-file').addEventListener('click', () => {
     addAttachment({ provider: 'current_file', label: 'Current File' });
   });
@@ -1568,6 +1729,12 @@
     emptyStateEl.classList.add('hidden');
     const renderMessage = (m) => {
         const badge = m.role === 'user' ? `You (${escapeHtml(m.mode || 'chat')})` : escapeHtml(m.modelTitle || 'CodePilot Coder');
+        const canEdit = m.role === 'user' &&
+          !m.isPending &&
+          !(m.attachments || []).length &&
+          !hasActiveStream &&
+          pendingMessages.length === 0 &&
+          pendingChatQueueCount === 0;
         const skillNames = (m.skillIds || [])
           .map((skillId) => appState?.config?.profile?.skills?.find((skill) => skill.id === skillId)?.name)
           .filter(Boolean);
@@ -1603,6 +1770,11 @@
               <strong>${badge}</strong>
               <span style="display:inline-flex;align-items:center;gap:6px;">
                 <span>${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
+                ${canEdit ? `<button class="cp-icon-btn" data-edit-msg="${escapeHtml(m.id)}" title="Edit and resend prompt" aria-label="Edit and resend prompt" style="padding:2px;opacity:0.75;">
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9.5 3.5l3 3M2.5 13.5l3.2-.7 7.8-7.8a1.4 1.4 0 0 0-2-2l-7.8 7.8z"/>
+                  </svg>
+                </button>` : ''}
                 ${m.isPending ? '' : `<button class="cp-icon-btn" data-del-msg="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message" style="padding:2px;opacity:0.65;">
                   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M2.5 4.5h11"/>
@@ -1636,6 +1808,13 @@
         const selected = mediaPreviewsForView.get(button.dataset.viewMessageImage);
         if (selected?.type === 'video') openVideoViewer(selected.media);
         else openImageViewer(selected?.media);
+      });
+    });
+    chatMessagesEl.querySelectorAll('button[data-edit-msg]').forEach((btn) => {
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const message = activeSession?.messages?.find((item) => item.id === btn.dataset.editMsg);
+        if (message) beginMessageEdit(message, activeSession.id);
       });
     });
     chatMessagesEl.querySelectorAll('button[data-del-msg]').forEach((btn) => {
@@ -2832,6 +3011,13 @@
 
       case 'stateUpdate':
         appState = msg.state;
+        if (
+          editingMessage &&
+          (appState?.activeSession?.id !== editingMessage.sessionId ||
+            !appState.activeSession.messages?.some((message) => message.id === editingMessage.id))
+        ) {
+          cancelMessageEdit(false);
+        }
         if (msg.state.cliSessions) {
           updateCliSessions(msg.state.cliSessions, msg.state.cliHistoryMigrated);
         }
@@ -3184,7 +3370,23 @@
             (message) => message.clientMessageId === msg.clientMessageId
           );
           if (pendingIndex !== -1) {
+            const failedMessage = pendingChatMessages[pendingIndex];
             pendingChatMessages.splice(pendingIndex, 1);
+            if (failedMessage.editedMessageId) {
+              chatInput.value = failedMessage.content || '';
+              const originalStillExists = appState?.activeSession?.id === failedMessage.sessionId &&
+                appState.activeSession.messages?.some((message) => message.id === failedMessage.editedMessageId);
+              editingMessage = originalStillExists
+                ? {
+                    id: failedMessage.editedMessageId,
+                    sessionId: failedMessage.sessionId,
+                    mode: failedMessage.mode,
+                    skillIds: failedMessage.skillIds || []
+                  }
+                : null;
+              updateEditComposer();
+              chatInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             const previews = mediaPreviewsByClientMessageId.get(msg.clientMessageId) || { images: [], videos: [] };
             for (const preview of [...previews.images, ...previews.videos]) {
               if (preview.previewUrl) URL.revokeObjectURL(preview.previewUrl);

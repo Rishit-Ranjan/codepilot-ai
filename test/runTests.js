@@ -374,20 +374,19 @@ async function run() {
       const isGeminiRequest = String(url).includes(':generateContent?');
       if (isOllamaRequest && requestBody.stream) {
         const encoder = new TextEncoder();
-        const chunk = encoder.encode(
-          '{"message":{"content":"Hello"},"done":false}\n' +
-          '{"message":{"content":" there."},"done":true}\n'
-        );
-        let sent = false;
+        const chunks = [
+          encoder.encode('{"message":{"content":"Hello"},"done":false}\n{"message":{"content":" the'),
+          encoder.encode('re."},"done_reason":"length","done":true}')
+        ];
+        let chunkIndex = 0;
         return {
           ok: true,
           body: {
             getReader() {
               return {
                 async read() {
-                  if (sent) return { done: true };
-                  sent = true;
-                  return { value: chunk, done: false };
+                  if (chunkIndex >= chunks.length) return { done: true };
+                  return { value: chunks[chunkIndex++], done: false };
                 }
               };
             }
@@ -397,7 +396,7 @@ async function run() {
       return {
         ok: true,
         async json() {
-          if (isOllamaRequest) return { message: { content: 'ok' } };
+          if (isOllamaRequest) return { message: { content: 'ok' }, done_reason: 'stop' };
           if (isAnthropicRequest) return { content: [{ type: 'text', text: 'ok' }] };
           if (isGeminiRequest) return { candidates: [{ content: { parts: [{ text: 'ok' }] } }] };
           return { choices: [{ message: { content: 'ok' } }] };
@@ -602,7 +601,7 @@ async function run() {
     assert.strictEqual(requestBody.contents[2].parts.length, 2);
     assert.strictEqual(requestBody.contents[2].parts[1].functionResponse.name, 'read_file');
 
-    await llmClient.chat({
+    const ollamaNonStreaming = await llmClient.chat({
       modelConfig: {
         title: 'Local Qwen',
         provider: 'ollama',
@@ -631,6 +630,7 @@ async function run() {
       ],
       stream: false
     });
+    assert.strictEqual(ollamaNonStreaming.doneReason, 'stop');
     assert.ok(requestUrl.endsWith('/api/chat'));
     assert.strictEqual(requestBody.options.num_ctx, 8192);
     assert.strictEqual(requestBody.options.top_k, 40);
@@ -672,6 +672,7 @@ async function run() {
       onToken: (token) => streamedTokens.push(token)
     });
     assert.strictEqual(streamed.content, 'Hello there.');
+    assert.strictEqual(streamed.doneReason, 'length');
     assert.deepStrictEqual(streamedTokens, ['Hello', ' there.']);
     assert.strictEqual(requestBody.options.num_ctx, 8192);
     assert.strictEqual(requestBody.options.top_k, 40);
@@ -1450,7 +1451,7 @@ async function run() {
   };
   chatProvider.pushFullState = async () => {};
   chatProvider._config = {
-    getModelForRole: () => ({ title: 'Local Llama' }),
+    getModelForRole: () => ({ title: 'Local Llama', provider: 'ollama' }),
     getActiveProfile: () => ({
       rules: [],
       skills: [{
@@ -1518,6 +1519,9 @@ async function run() {
     ),
     'selected skill instructions should be included in the system prompt'
   );
+  const systemPrompt = capturedChatOptions.messages.find((message) => message.role === 'system').content;
+  assert.match(systemPrompt, /Avoid vague, incomplete, unrelated, or repetitive responses/);
+  assert.match(systemPrompt, /Do not repeat phrases or produce nonsensical text/);
   const imageTurnMessage = capturedChatOptions.messages.find((message) => message.role === 'user');
   assert.deepStrictEqual(imageTurnMessage.content[1], {
     type: 'image',
@@ -1559,6 +1563,34 @@ async function run() {
   assert.strictEqual(stoppedStream.message.interrupted, true);
   assert.strictEqual(interruptedMessageWasPersistedBeforeEvent, true);
   assert.strictEqual(chatSession.messages[1].content, 'Partial response');
+
+  chatProvider._llm.chat = async ({ onToken }) => {
+    onToken('Complete response');
+    return { content: 'Complete response', toolCalls: [], doneReason: 'stop' };
+  };
+  chatMessages.length = 0;
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'Reply briefly',
+    attachments: []
+  });
+  const normalCompletion = chatMessages.find((message) => message.type === 'streamEnd');
+  assert.strictEqual(normalCompletion.warning, undefined, 'normal stop should not warn');
+
+  chatProvider._llm.chat = async ({ onToken }) => {
+    onToken('Partial response');
+    return { content: 'Partial response', toolCalls: [], doneReason: 'length' };
+  };
+  chatMessages.length = 0;
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'Explain this fully',
+    attachments: []
+  });
+  const tokenLimitedCompletion = chatMessages.find((message) => message.type === 'streamEnd');
+  assert.strictEqual(tokenLimitedCompletion.message.content, 'Partial response');
+  assert.strictEqual(tokenLimitedCompletion.message.incomplete, true);
+  assert.match(tokenLimitedCompletion.warning, /output-token limit.*Increase Chat max tokens/);
 
   const queuedSession = { id: 'queued-chat-session', messages: [] };
   const queuedMessages = [];

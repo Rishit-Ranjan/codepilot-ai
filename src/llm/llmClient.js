@@ -59,7 +59,7 @@ class LLMClient {
    * @param {boolean} [opts.stream]
    * @param {AbortSignal} [opts.signal]
    * @param {(chunk: string) => void} [opts.onToken]
-   * @returns {Promise<{ content: string, toolCalls: Array }>}
+   * @returns {Promise<{ content: string, toolCalls: Array, doneReason?: string }>}
    */
   async chat({
     modelConfig,
@@ -334,12 +334,14 @@ class LLMClient {
       if (content && onToken) onToken(content);
       return {
         content,
-        toolCalls: normalizeOpenAIToolCalls(message.tool_calls)
+        toolCalls: normalizeOpenAIToolCalls(message.tool_calls),
+        doneReason: json.done_reason
       };
     }
 
     let fullContent = '';
     let toolCalls = [];
+    let doneReason;
     let buffer = '';
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -353,6 +355,7 @@ class LLMClient {
         throw new Error(`Ollama returned an invalid streaming response: ${err.message}`);
       }
       const message = event.message || {};
+      if (typeof event.done_reason === 'string') doneReason = event.done_reason;
       if (typeof message.content === 'string' && message.content.length > 0) {
         fullContent += message.content;
         if (onToken) onToken(message.content);
@@ -373,7 +376,7 @@ class LLMClient {
     buffer += decoder.decode();
     if (buffer.trim()) consumeLine(buffer);
 
-    return { content: fullContent, toolCalls };
+    return { content: fullContent, toolCalls, doneReason };
   }
 
   async _chatAnthropic({

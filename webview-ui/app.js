@@ -3043,6 +3043,7 @@
         const updatedActiveSession = msg.message && upsertActiveSessionMessage(sessionId, msg.message);
         if (isCurrentStream || updatedActiveSession) renderMessages();
         if (msg.aborted) showToast('Generation stopped.');
+        if (msg.warning) showToast(msg.warning);
         if (msg.error) showErrorToast(msg.error);
         break;
       }

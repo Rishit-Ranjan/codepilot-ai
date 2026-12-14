@@ -1140,6 +1140,7 @@ class SidebarProvider {
 
     const systemParts = [
       'You are CodePilot AI, a precise, privacy-conscious AI coding assistant inside VS Code.',
+      'Answer directly and completely with clear, specific language. Avoid vague, incomplete, unrelated, or repetitive responses. Do not repeat phrases or produce nonsensical text; if uncertain or unable to finish, say so plainly and identify what remains.',
       `Current Mode: ${mode.toUpperCase()}.`
     ];
     if (mode === 'plan') {
@@ -1216,6 +1217,7 @@ class SidebarProvider {
 
     const tools = mode === 'agent' ? this._tools.getEnabledSchemas() : [];
     let accumulatedText = '';
+    let outputLimitWarning = '';
 
     try {
       let iterations = 0;
@@ -1248,6 +1250,10 @@ class SidebarProvider {
         });
 
         if (!result.toolCalls || result.toolCalls.length === 0 || mode !== 'agent') {
+          if (chatModel.provider === 'ollama' && result.doneReason === 'length') {
+            outputLimitWarning =
+              'The response reached Ollama’s output-token limit and may be incomplete. Increase Chat max tokens in Models settings or ask for a shorter response.';
+          }
           break;
         }
 
@@ -1314,14 +1320,16 @@ class SidebarProvider {
         role: 'assistant',
         content: accumulatedText || '(No response text)',
         modelTitle: chatModel.title,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        ...(outputLimitWarning ? { incomplete: true } : {})
       };
       await this._sessions.appendMessage(session.id, finalMsg);
       this.postMessage({
         type: 'streamEnd',
         messageId: assistantMsgId,
         sessionId: session.id,
-        message: finalMsg
+        message: finalMsg,
+        ...(outputLimitWarning ? { warning: outputLimitWarning } : {})
       });
     } catch (err) {
       if (abortController.signal.aborted || err.name === 'AbortError') {

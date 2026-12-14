@@ -666,14 +666,18 @@ async function run() {
         provider: 'ollama',
         model: 'qwen2.5-coder:7b',
         apiBase: 'http://localhost:11434/v1',
-        requiresApiKey: false,
-        completionOptions: { contextLength: 8192 }
+        requiresApiKey: false
       },
       messages: [{ role: 'user', content: 'Hello' }],
       onToken: (token) => streamedTokens.push(token)
     });
     assert.strictEqual(streamed.content, 'Hello there.');
     assert.deepStrictEqual(streamedTokens, ['Hello', ' there.']);
+    assert.strictEqual(requestBody.options.num_ctx, 8192);
+    assert.strictEqual(requestBody.options.top_k, 40);
+    assert.strictEqual(requestBody.options.top_p, 0.9);
+    assert.strictEqual(requestBody.options.repeat_penalty, 1.15);
+    assert.strictEqual(requestBody.options.repeat_last_n, 64);
 
     global.fetch = async () => ({
       ok: true,

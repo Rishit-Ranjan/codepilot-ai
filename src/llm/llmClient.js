@@ -76,21 +76,19 @@ class LLMClient {
     const provider = modelConfig.provider || 'openai';
     const baseUrl = (modelConfig.apiBase || this._getDefaultBaseUrl(provider)).replace(/\/+$/, '');
     const configured = modelConfig.completionOptions || {};
+    const isOllama = provider === 'ollama';
     const options = {
       temperature: configured.temperature ?? temperature ?? 0.2,
       maxTokens: configured.maxTokens ?? maxTokens ?? 4096,
-      topP: configured.topP,
+      topP: configured.topP ?? (isOllama ? 0.9 : undefined),
       frequencyPenalty: configured.frequencyPenalty,
       presencePenalty: configured.presencePenalty,
-      contextLength: configured.contextLength,
-      topK: configured.topK,
-      repeatPenalty: configured.repeatPenalty
+      contextLength: configured.contextLength ?? (isOllama ? 8192 : undefined),
+      topK: configured.topK ?? (isOllama ? 40 : undefined),
+      repeatPenalty: configured.repeatPenalty ?? (isOllama ? 1.15 : undefined)
     };
 
-    if (
-      provider === 'ollama' &&
-      [options.contextLength, options.topK, options.repeatPenalty].some(Number.isFinite)
-    ) {
+    if (isOllama) {
       return await this._chatOllama({
         baseUrl,
         apiKey,
@@ -295,6 +293,7 @@ class LLMClient {
       top_p: topP,
       top_k: topK,
       repeat_penalty: repeatPenalty,
+      repeat_last_n: 64,
       frequency_penalty: frequencyPenalty,
       presence_penalty: presencePenalty
     };

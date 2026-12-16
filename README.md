@@ -66,6 +66,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
 git clone https://github.com/Rishit-Ranjan/codepilot-ai.git
 cd codepilot-ai
 npm install
+npm run compile
 ```
 
 Open the project folder in VS Code, then press `F5` to launch an Extension Development Host.

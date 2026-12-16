@@ -27,7 +27,7 @@
     "onStartupFinished"
     
   ],
-  "main": "./src/extension.js",
+  "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -117,7 +117,12 @@
     }
   },
   "scripts": {
-    "test": "node test/runTests.js"
+    "test": "node test/runTests.js",
+    "compile": "esbuild src/extension.js --bundle --platform=node --format=esm --target=node18 --external:vscode --outfile=dist/extension.js",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"

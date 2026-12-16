@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
+import { sanitizeMcpServer } from '../core/configManager.js';
 
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -521,11 +522,57 @@ class SidebarProvider {
           await this.pushFullState();
           break;
 
-        case 'saveMcpServer':
-          await this._config.saveMcpServer(msg.server, msg.credentials);
-          await this._mcp.sync(this._config.getActiveProfile().mcpServers, { reconnect: true });
-          await this.pushFullState();
-          break;
+        case 'saveMcpServer': {
+            const savedServer = await this._config.saveMcpServer(msg.server, msg.credentials);
+            const statuses = await this._mcp.sync(
+              this._config.getActiveProfile().mcpServers,
+              { reconnect: true }
+            );
+            const status = statuses.find((server) => server.id === savedServer.id);
+            await this.pushFullState();
+            this.postMessage({
+              type: 'mcpConnectResult',
+              success: status?.status === 'connected',
+              message: status?.status === 'connected'
+                ? `Connected to ${savedServer.name} (${status.toolCount} tools discovered).`
+                : status?.status === 'disabled'
+                  ? `Saved ${savedServer.name}; it is disabled and was not connected.`
+                  : `Saved ${savedServer.name}, but connection failed: ${status?.error || 'Unknown connection error.'}`
+            });
+            break;
+        }
+
+        case 'testMcpConnection': {
+            const input = msg.server && typeof msg.server === 'object' ? msg.server : {};
+            const existing = (this._config.getActiveProfile().mcpServers || []).find(
+              (candidate) => candidate.id === input.id
+            );
+            const testId = input.id && (!existing || existing.transport === input.transport)
+              ? input.id
+              : `mcp-test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            try {
+              const server = sanitizeMcpServer({
+                ...input,
+                id: testId
+              });
+              if (!server) throw new Error('Provide a valid MCP server configuration before testing.');
+              const result = await this._mcp.testConnection(server, msg.credentials);
+              this.postMessage({
+                type: 'mcpConnectionTestResult',
+                requestId: msg.requestId,
+                success: true,
+                message: `Connection successful. Discovered ${result.toolCount} tool${result.toolCount === 1 ? '' : 's'}.`
+              });
+            } catch (error) {
+              this.postMessage({
+                type: 'mcpConnectionTestResult',
+                requestId: msg.requestId,
+                success: false,
+                message: error.message || 'MCP connection test failed.'
+              });
+            }
+            break;
+        }
 
         case 'deleteMcpServer':
           await this._config.deleteMcpServer(msg.serverId);

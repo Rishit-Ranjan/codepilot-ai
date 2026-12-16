@@ -124,6 +124,71 @@ async function testMcpApprovalRouting() {
   assert.strictEqual(callCount, 1, 'Denied MCP calls must not execute');
 }
 
+async function testMcpConnectionMessages() {
+  const provider = Object.create(SidebarProvider.prototype);
+  const postedMessages = [];
+  const profile = { mcpServers: [] };
+  let savedConfig;
+  let syncOptions;
+  let testConfig;
+  let testCredentials;
+  provider._indexerReady = Promise.resolve();
+  provider._config = {
+    getActiveProfile: () => profile,
+    async saveMcpServer(server, credentials) {
+      savedConfig = { server, credentials };
+      profile.mcpServers = [server];
+      return server;
+    }
+  };
+  provider._mcp = {
+    async sync(_servers, options) {
+      syncOptions = options;
+      return [{ id: 'mcp-connection-test', status: 'connected', toolCount: 2 }];
+    },
+    async testConnection(server, credentials) {
+      testConfig = server;
+      testCredentials = credentials;
+      return { toolCount: 2 };
+    }
+  };
+  provider.pushFullState = async () => {};
+  provider.postMessage = (message) => postedMessages.push(message);
+
+  await provider._handleMessage({
+    type: 'saveMcpServer',
+    server: {
+      id: 'mcp-connection-test',
+      name: 'Connection test',
+      transport: 'streamable-http',
+      url: 'https://example.com/mcp'
+    },
+    credentials: 'remote-token'
+  });
+  assert.strictEqual(savedConfig.credentials, 'remote-token');
+  assert.deepStrictEqual(syncOptions, { reconnect: true });
+  assert.strictEqual(postedMessages.at(-1).type, 'mcpConnectResult');
+  assert.strictEqual(postedMessages.at(-1).success, true);
+
+  await provider._handleMessage({
+    type: 'testMcpConnection',
+    requestId: 'connection-test-request',
+    server: {
+      id: 'mcp-connection-test',
+      name: 'Connection test',
+      transport: 'streamable-http',
+      url: 'https://example.com/mcp'
+    },
+    credentials: 'temporary-token'
+  });
+  assert.strictEqual(testConfig.id, 'mcp-connection-test');
+  assert.strictEqual(testCredentials, 'temporary-token');
+  assert.strictEqual(postedMessages.at(-1).type, 'mcpConnectionTestResult');
+  assert.strictEqual(postedMessages.at(-1).success, true);
+  assert.strictEqual(postedMessages.at(-1).requestId, 'connection-test-request');
+  assert.strictEqual(savedConfig.credentials, 'remote-token', 'Test Connection must not save credentials.');
+}
+
 async function testMcpStreamableHttp(secretManager) {
   const toolHandlers = (server) => {
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -177,6 +242,15 @@ async function testMcpStreamableHttp(secretManager) {
   await secretManager.setApiKey(secretKeyId, 'mcp-http-test-token');
   const manager = new McpClientManager(secretManager);
   try {
+    const testResult = await manager.testConnection({
+      id: 'http-test',
+      name: 'HTTP test',
+      transport: 'streamable-http',
+      url: `http://127.0.0.1:${port}/mcp`,
+      secretKeyId
+    });
+    assert.strictEqual(testResult.toolCount, 1);
+    assert.strictEqual(manager.getToolDefinitions().length, 0, 'Testing a connection must not register it.');
     const statuses = await manager.sync([{
       id: 'http-test',
       name: 'HTTP test',
@@ -480,6 +554,7 @@ async function run() {
     await mcpManager.dispose();
   }
   await testMcpApprovalRouting();
+  await testMcpConnectionMessages();
   await testMcpStreamableHttp(secretMgr);
 
   await cfgMgr.saveProviderConnection({

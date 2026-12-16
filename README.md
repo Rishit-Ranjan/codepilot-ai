@@ -167,7 +167,7 @@ Create a Hugging Face access token with **Inference Providers** permission. Sele
 
 ## MCP Servers
 
-Open **MCP Servers** in sidebar settings and add a local stdio process or a remote Streamable HTTP endpoint. MCP servers are available to the model in **Agent** mode only. CodePilot asks for your approval before every MCP tool call; built-in tool permission settings do not change this requirement.
+Open **MCP Servers** in sidebar settings and add a local stdio process or a remote Streamable HTTP endpoint. Use **Test Connection** to check the current form without saving it. **Connect & Save** saves the configuration and connects to the server; uncheck **Enable this server** to save it without connecting. MCP servers are available to the model in **Agent** mode only. CodePilot asks for your approval before every MCP tool call; built-in tool permission settings do not change this requirement.
 
 For stdio servers, provide the executable command, a JSON array of arguments, and optional working directory and environment-variable JSON. The configured command runs as a local child process without a shell. Only configure commands and servers you trust. Environment values and remote bearer tokens are stored in VS Code `SecretStorage`; they are not included in the model prompt or persisted in the ordinary configuration.
 

@@ -5,6 +5,7 @@
 
   let appState = null;
   let activeSettingsTab = 'models';
+  let mcpTestRequestId = null;
   let attachedContext = [];
   let attachedSkills = [];
   let attachedImages = [];
@@ -2307,9 +2308,13 @@
             <span>Enable this server</span>
             <input id="field-mcp-enabled" type="checkbox" checked />
           </label>
+          <div id="mcp-test-result" class="cp-model-test-result cp-muted" role="status" aria-live="polite"></div>
           <div class="cp-card-row">
             <button id="btn-cancel-mcp" type="button" class="cp-ghost-btn hidden">Cancel edit</button>
-            <button type="submit" class="cp-primary-btn">Save server</button>
+            <div style="display:flex; gap:6px; margin-left:auto;">
+              <button id="btn-test-mcp" type="button" class="cp-ghost-btn">Test Connection</button>
+              <button id="btn-connect-mcp" type="submit" class="cp-primary-btn">Connect &amp; Save</button>
+            </div>
           </div>
         </form>
         ${servers.length === 0
@@ -2346,6 +2351,42 @@
       const transportSelect = document.getElementById('field-mcp-transport');
       const stdioFields = document.getElementById('mcp-stdio-fields');
       const httpFields = document.getElementById('mcp-http-fields');
+      const mcpTestResult = document.getElementById('mcp-test-result');
+      const mcpEnabled = document.getElementById('field-mcp-enabled');
+      const connectMcpButton = document.getElementById('btn-connect-mcp');
+      const getMcpFormData = () => {
+        const transport = transportSelect.value;
+        const argsText = document.getElementById('field-mcp-args').value.trim();
+        let args = [];
+        if (transport === 'stdio' && argsText) {
+          try {
+            args = JSON.parse(argsText);
+          } catch (_) {
+            throw new Error('MCP arguments must be a valid JSON array of strings.');
+          }
+          if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
+            throw new Error('MCP arguments must be a JSON array containing only strings.');
+          }
+        }
+        return {
+          server: {
+            id: document.getElementById('field-mcp-id').value || undefined,
+            name: document.getElementById('field-mcp-name').value.trim(),
+            transport,
+            enabled: mcpEnabled.checked,
+            ...(transport === 'stdio'
+              ? {
+                command: document.getElementById('field-mcp-command').value.trim(),
+                args,
+                cwd: document.getElementById('field-mcp-cwd').value.trim()
+              }
+              : { url: document.getElementById('field-mcp-url').value.trim() })
+          },
+          credentials: transport === 'stdio'
+            ? document.getElementById('field-mcp-env').value.trim()
+            : document.getElementById('field-mcp-token').value.trim()
+        };
+      };
       const updateTransportFields = () => {
         const isStdio = transportSelect.value === 'stdio';
         stdioFields.classList.toggle('hidden', !isStdio);
@@ -2355,12 +2396,22 @@
       };
       const resetMcpForm = () => {
         mcpForm.reset();
+        mcpTestRequestId = null;
+        mcpTestResult.textContent = '';
+        mcpTestResult.className = 'cp-model-test-result cp-muted';
         document.getElementById('field-mcp-id').value = '';
         document.getElementById('mcp-form-title').textContent = 'Add MCP server';
         document.getElementById('btn-cancel-mcp').classList.add('hidden');
+        document.getElementById('btn-test-mcp').disabled = false;
+        document.getElementById('btn-test-mcp').textContent = 'Test Connection';
+        connectMcpButton.disabled = false;
+        connectMcpButton.textContent = 'Connect & Save';
         updateTransportFields();
       };
       transportSelect.addEventListener('change', updateTransportFields);
+      mcpEnabled.addEventListener('change', () => {
+        connectMcpButton.textContent = mcpEnabled.checked ? 'Connect & Save' : 'Save Disabled';
+      });
       updateTransportFields();
 
       document.getElementById('btn-add-mcp').addEventListener('click', () => {
@@ -2371,40 +2422,42 @@
       document.getElementById('btn-refresh-mcp').addEventListener('click', () => {
         vscode.postMessage({ type: 'refreshMcpServers' });
       });
+      document.getElementById('btn-test-mcp').addEventListener('click', () => {
+        if (!mcpForm.reportValidity()) return;
+        let data;
+        try {
+          data = getMcpFormData();
+        } catch (error) {
+          mcpTestResult.className = 'cp-model-test-result cp-model-test-error';
+          mcpTestResult.textContent = error.message;
+          return;
+        }
+        mcpTestRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const testButton = document.getElementById('btn-test-mcp');
+        testButton.disabled = true;
+        testButton.textContent = 'Testing...';
+        mcpTestResult.className = 'cp-model-test-result cp-muted';
+        mcpTestResult.textContent = 'Testing the current configuration without saving it...';
+        vscode.postMessage({
+          type: 'testMcpConnection',
+          requestId: mcpTestRequestId,
+          ...data
+        });
+      });
       mcpForm.addEventListener('submit', (event) => {
         event.preventDefault();
-        const transport = transportSelect.value;
-        const argsText = document.getElementById('field-mcp-args').value.trim();
-        let args = [];
-        if (transport === 'stdio' && argsText) {
-          try {
-            args = JSON.parse(argsText);
-          } catch (_) {
-            showErrorToast('MCP arguments must be a valid JSON array of strings.');
-            return;
-          }
-          if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
-            showErrorToast('MCP arguments must be a JSON array containing only strings.');
-            return;
-          }
+        let data;
+        try {
+          data = getMcpFormData();
+        } catch (error) {
+          mcpTestResult.className = 'cp-model-test-result cp-model-test-error';
+          mcpTestResult.textContent = error.message;
+          return;
         }
-        const server = {
-          id: document.getElementById('field-mcp-id').value || undefined,
-          name: document.getElementById('field-mcp-name').value.trim(),
-          transport,
-          enabled: document.getElementById('field-mcp-enabled').checked,
-          ...(transport === 'stdio'
-            ? {
-              command: document.getElementById('field-mcp-command').value.trim(),
-              args,
-              cwd: document.getElementById('field-mcp-cwd').value.trim()
-            }
-            : { url: document.getElementById('field-mcp-url').value.trim() })
-        };
-        const credentials = transport === 'stdio'
-          ? document.getElementById('field-mcp-env').value.trim()
-          : document.getElementById('field-mcp-token').value.trim();
-        vscode.postMessage({ type: 'saveMcpServer', server, credentials });
+        const connectButton = document.getElementById('btn-connect-mcp');
+        connectButton.disabled = true;
+        connectButton.textContent = 'Connecting...';
+        vscode.postMessage({ type: 'saveMcpServer', ...data });
         resetMcpForm();
       });
       settingsContentEl.querySelectorAll('button[data-edit-mcp]').forEach((button) => {
@@ -3287,6 +3340,27 @@
         }
         break;
       }
+
+      case 'mcpConnectionTestResult': {
+        if (msg.requestId !== mcpTestRequestId) break;
+        mcpTestRequestId = null;
+        const testButton = document.getElementById('btn-test-mcp');
+        if (testButton) {
+          testButton.disabled = false;
+          testButton.textContent = 'Test Connection';
+        }
+        const result = document.getElementById('mcp-test-result');
+        if (result) {
+          result.className = `cp-model-test-result cp-model-test-${msg.success ? 'success' : 'error'}`;
+          result.textContent = msg.message || (msg.success ? 'Connection successful.' : 'Connection test failed.');
+        }
+        break;
+      }
+
+      case 'mcpConnectResult':
+        if (msg.success) showToast(msg.message || 'MCP server connected.');
+        else showErrorToast(msg.message || 'MCP server was saved but could not connect.');
+        break;
 
       case 'modelsListed': {
         if (

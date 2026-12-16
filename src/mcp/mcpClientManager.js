@@ -65,10 +65,16 @@ class McpClientManager {
   }
 
   async _connectServer(entry) {
+    return this._connectServerWithCredentials(entry);
+  }
+
+  async _connectServerWithCredentials(entry, credentialsOverride) {
     const { config } = entry;
     let transport;
     if (config.transport === 'stdio') {
-      const envText = await this._secrets.getApiKey(config.secretKeyId);
+      const envText = typeof credentialsOverride === 'string' && credentialsOverride.trim()
+        ? credentialsOverride
+        : await this._secrets.getApiKey(config.secretKeyId);
       let env = {};
       if (envText) {
         try {
@@ -76,6 +82,17 @@ class McpClientManager {
         } catch (error) {
           throw new Error(`MCP server "${config.name}" has invalid stored environment variables: ${error.message}`);
         }
+      }
+      if (!env || typeof env !== 'object' || Array.isArray(env)) {
+        throw new Error('MCP environment variables must be a JSON object of string values.');
+      }
+      for (const [key, value] of Object.entries(env)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== 'string') {
+          throw new Error('MCP environment variable names must be valid, and values must be strings.');
+        }
+      }
+      if (Buffer.byteLength(JSON.stringify(env), 'utf8') > 8192) {
+        throw new Error('MCP environment variables must total 8 KB or less.');
       }
       transport = new StdioClientTransport({
         command: config.command,
@@ -85,7 +102,12 @@ class McpClientManager {
         stderr: 'ignore'
       });
     } else if (config.transport === 'streamable-http') {
-      const token = await this._secrets.getApiKey(config.secretKeyId);
+      const token = typeof credentialsOverride === 'string' && credentialsOverride.trim()
+        ? credentialsOverride.trim()
+        : await this._secrets.getApiKey(config.secretKeyId);
+      if (token && (token.length > 8192 || /[\r\n]/.test(token))) {
+        throw new Error('The MCP bearer token must be 8 KB or less and cannot contain line breaks.');
+      }
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       transport = new StreamableHTTPClientTransport(new URL(config.url), {
         requestInit: { headers }
@@ -116,6 +138,31 @@ class McpClientManager {
     } catch (error) {
       await this._closeServer(entry);
       throw error;
+    }
+  }
+
+  async testConnection(config, credentials) {
+    if (this._disposed) throw new Error('MCP client manager has been disposed.');
+    const entry = {
+      config,
+      status: 'connecting',
+      error: '',
+      client: null,
+      transport: null,
+      tools: []
+    };
+    let timeout;
+    try {
+      await Promise.race([
+        this._connectServerWithCredentials(entry, credentials),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('MCP connection test timed out after 15 seconds.')), 15000);
+        })
+      ]);
+      return { toolCount: entry.tools.length };
+    } finally {
+      clearTimeout(timeout);
+      await this._closeServer(entry);
     }
   }
 

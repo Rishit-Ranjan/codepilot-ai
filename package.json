@@ -119,6 +119,9 @@
   "scripts": {
     "test": "node test/runTests.js"
   },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

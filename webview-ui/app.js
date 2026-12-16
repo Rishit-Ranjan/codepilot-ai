@@ -2265,6 +2265,174 @@
           vscode.postMessage({ type: 'deleteModel', modelId: btn.dataset.delConfiguredModel });
         });
       });
+    } else if (activeSettingsTab === 'mcp') {
+      const servers = profile.mcpServers || [];
+      const statuses = new Map((appState.mcpServers || []).map((server) => [server.id, server]));
+      settingsContentEl.innerHTML = `
+        <div class="cp-card-row" style="margin-bottom:10px;">
+          <div>
+            <h2 class="cp-section-title" style="margin:0;">MCP Servers</h2>
+            <div class="cp-muted">Connect external Model Context Protocol tools. Every MCP tool call requires your approval.</div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button id="btn-refresh-mcp" class="cp-ghost-btn">Reconnect</button>
+            <button id="btn-add-mcp" class="cp-primary-btn">+ Add Server</button>
+          </div>
+        </div>
+        <div class="cp-card cp-muted">
+          Only add servers you trust. stdio servers launch a local process using the command and arguments you configure.
+          Credentials and environment values are stored in VS Code SecretStorage and are not sent to the chat model.
+        </div>
+        <form id="form-mcp" class="cp-card cp-form">
+          <h3 id="mcp-form-title" style="margin:0;">Add MCP server</h3>
+          <input id="field-mcp-id" type="hidden" />
+          <input id="field-mcp-name" class="cp-input" type="text" maxlength="80" placeholder="Server name" required />
+          <select id="field-mcp-transport" class="cp-select">
+            <option value="stdio">Local process (stdio)</option>
+            <option value="streamable-http">Remote (Streamable HTTP)</option>
+          </select>
+          <div id="mcp-stdio-fields" class="cp-form">
+            <input id="field-mcp-command" class="cp-input" type="text" maxlength="500" placeholder="Command (e.g. node)" required />
+            <input id="field-mcp-args" class="cp-input" type="text" placeholder='Arguments as a JSON array, e.g. ["-y", "package-name"]' />
+            <input id="field-mcp-cwd" class="cp-input" type="text" placeholder="Working directory (optional)" />
+            <textarea id="field-mcp-env" class="cp-input" rows="3" placeholder='Environment variables as JSON, e.g. {"API_TOKEN":"..."}'></textarea>
+            <div class="cp-muted">Put secrets in environment variables, not in the command, arguments, or URL.</div>
+          </div>
+          <div id="mcp-http-fields" class="cp-form hidden">
+            <input id="field-mcp-url" class="cp-input" type="url" placeholder="https://example.com/mcp" required />
+            <input id="field-mcp-token" class="cp-input" type="password" autocomplete="new-password" placeholder="Optional bearer token (blank keeps existing)" />
+            <div class="cp-muted">Use the token field for credentials; query-string credentials are rejected.</div>
+          </div>
+          <label class="cp-card-row">
+            <span>Enable this server</span>
+            <input id="field-mcp-enabled" type="checkbox" checked />
+          </label>
+          <div class="cp-card-row">
+            <button id="btn-cancel-mcp" type="button" class="cp-ghost-btn hidden">Cancel edit</button>
+            <button type="submit" class="cp-primary-btn">Save server</button>
+          </div>
+        </form>
+        ${servers.length === 0
+          ? '<div class="cp-card cp-muted">No MCP servers configured. Add one above to expose its tools in Agent mode.</div>'
+          : servers.map((server) => {
+            const status = statuses.get(server.id) || {};
+            const safeId = escapeHtml(server.id);
+            return `
+              <div class="cp-card">
+                <div class="cp-card-row">
+                  <div style="flex:1; min-width:0;">
+                    <strong>${escapeHtml(server.name)}</strong>
+                    <div class="cp-muted">${server.transport === 'stdio'
+                      ? `stdio: ${escapeHtml(server.command)} ${(server.args || []).map(escapeHtml).join(' ')}`
+                      : `Streamable HTTP: ${escapeHtml(server.url)}`}</div>
+                    <div class="cp-muted">
+                      Status: ${escapeHtml(status.status || (server.enabled ? 'connecting' : 'disabled'))}
+                      ${status.toolCount ? ` &middot; ${status.toolCount} tools` : ''}
+                      ${server.hasSecret ? ' &middot; Secret stored' : ''}
+                    </div>
+                    ${status.error ? `<div style="color:var(--danger); white-space:pre-wrap;">${escapeHtml(status.error)}</div>` : ''}
+                  </div>
+                  <div style="display:flex; gap:6px; flex-shrink:0;">
+                    <button class="cp-ghost-btn" data-edit-mcp="${safeId}">Edit</button>
+                    <button class="cp-ghost-btn" data-delete-mcp="${safeId}">Remove</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+      `;
+
+      const mcpForm = document.getElementById('form-mcp');
+      const transportSelect = document.getElementById('field-mcp-transport');
+      const stdioFields = document.getElementById('mcp-stdio-fields');
+      const httpFields = document.getElementById('mcp-http-fields');
+      const updateTransportFields = () => {
+        const isStdio = transportSelect.value === 'stdio';
+        stdioFields.classList.toggle('hidden', !isStdio);
+        httpFields.classList.toggle('hidden', isStdio);
+        document.getElementById('field-mcp-command').required = isStdio;
+        document.getElementById('field-mcp-url').required = !isStdio;
+      };
+      const resetMcpForm = () => {
+        mcpForm.reset();
+        document.getElementById('field-mcp-id').value = '';
+        document.getElementById('mcp-form-title').textContent = 'Add MCP server';
+        document.getElementById('btn-cancel-mcp').classList.add('hidden');
+        updateTransportFields();
+      };
+      transportSelect.addEventListener('change', updateTransportFields);
+      updateTransportFields();
+
+      document.getElementById('btn-add-mcp').addEventListener('click', () => {
+        resetMcpForm();
+        document.getElementById('field-mcp-name').focus();
+      });
+      document.getElementById('btn-cancel-mcp').addEventListener('click', resetMcpForm);
+      document.getElementById('btn-refresh-mcp').addEventListener('click', () => {
+        vscode.postMessage({ type: 'refreshMcpServers' });
+      });
+      mcpForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const transport = transportSelect.value;
+        const argsText = document.getElementById('field-mcp-args').value.trim();
+        let args = [];
+        if (transport === 'stdio' && argsText) {
+          try {
+            args = JSON.parse(argsText);
+          } catch (_) {
+            showErrorToast('MCP arguments must be a valid JSON array of strings.');
+            return;
+          }
+          if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) {
+            showErrorToast('MCP arguments must be a JSON array containing only strings.');
+            return;
+          }
+        }
+        const server = {
+          id: document.getElementById('field-mcp-id').value || undefined,
+          name: document.getElementById('field-mcp-name').value.trim(),
+          transport,
+          enabled: document.getElementById('field-mcp-enabled').checked,
+          ...(transport === 'stdio'
+            ? {
+              command: document.getElementById('field-mcp-command').value.trim(),
+              args,
+              cwd: document.getElementById('field-mcp-cwd').value.trim()
+            }
+            : { url: document.getElementById('field-mcp-url').value.trim() })
+        };
+        const credentials = transport === 'stdio'
+          ? document.getElementById('field-mcp-env').value.trim()
+          : document.getElementById('field-mcp-token').value.trim();
+        vscode.postMessage({ type: 'saveMcpServer', server, credentials });
+        resetMcpForm();
+      });
+      settingsContentEl.querySelectorAll('button[data-edit-mcp]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const server = servers.find((candidate) => candidate.id === button.dataset.editMcp);
+          if (!server) return;
+          resetMcpForm();
+          document.getElementById('field-mcp-id').value = server.id;
+          document.getElementById('field-mcp-name').value = server.name;
+          transportSelect.value = server.transport;
+          document.getElementById('field-mcp-command').value = server.command || '';
+          document.getElementById('field-mcp-args').value = JSON.stringify(server.args || []);
+          document.getElementById('field-mcp-cwd').value = server.cwd || '';
+          document.getElementById('field-mcp-url').value = server.url || '';
+          document.getElementById('field-mcp-enabled').checked = server.enabled !== false;
+          document.getElementById('mcp-form-title').textContent = `Edit ${server.name}`;
+          document.getElementById('btn-cancel-mcp').classList.remove('hidden');
+          updateTransportFields();
+        });
+      });
+      settingsContentEl.querySelectorAll('button[data-delete-mcp]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const server = servers.find((candidate) => candidate.id === button.dataset.deleteMcp);
+          if (server && window.confirm(`Remove MCP server "${server.name}"?`)) {
+            vscode.postMessage({ type: 'deleteMcpServer', serverId: server.id });
+          }
+        });
+      });
     } else if (activeSettingsTab === 'tools') {
       const enabledCount = profile.tools.filter((t) => t.permission !== 'excluded').length;
       settingsContentEl.innerHTML = `

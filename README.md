@@ -31,6 +31,7 @@ Built with JavaScript and the VS Code Extension API, it supports local Ollama mo
 - **Workspace rules** injected into model prompts
 - **Configuration profiles** for separating model, rule, skill, and tool settings
 - **Built-in agent tools** with configurable `Automatic`, `Ask First`, and `Excluded` permissions
+- **MCP client support** for local stdio and remote Streamable HTTP tool servers, with approval for every MCP call
 - **Inline editing** for selected code
 - **Inline autocomplete** for ghost-text suggestions
 - **Code block actions** for copying, editing, and applying generated code
@@ -163,6 +164,14 @@ Start a model in LM Studio and enable its local server. The default OpenAI-compa
 ### Hugging Face Inference Providers
 
 Create a Hugging Face access token with **Inference Providers** permission. Select **Hugging Face**, enter the token, and load the catalog or enter a supported model ID. The default OpenAI-compatible API URL is `https://router.huggingface.co/v1`. The token is stored in VS Code `SecretStorage`.
+
+## MCP Servers
+
+Open **MCP Servers** in sidebar settings and add a local stdio process or a remote Streamable HTTP endpoint. MCP servers are available to the model in **Agent** mode only. CodePilot asks for your approval before every MCP tool call; built-in tool permission settings do not change this requirement.
+
+For stdio servers, provide the executable command, a JSON array of arguments, and optional working directory and environment-variable JSON. The configured command runs as a local child process without a shell. Only configure commands and servers you trust. Environment values and remote bearer tokens are stored in VS Code `SecretStorage`; they are not included in the model prompt or persisted in the ordinary configuration.
+
+For Streamable HTTP servers, provide an `http://` or `https://` endpoint and, if required, its bearer token. OAuth sign-in flows are not currently supported. Connection state and discovered tool counts appear in MCP settings; use **Reconnect** after changing a server outside CodePilot.
 
 ## Modes
 

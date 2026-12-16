@@ -8,6 +8,7 @@ import { LLMClient } from './llm/llmClient.js';
 import { CodebaseIndexer } from './indexing/codebaseIndexer.js';
 import { ContextProviderService } from './context/contextProviders.js';
 import { BuiltInToolsRunner } from './tools/builtInTools.js';
+import { McpClientManager } from './mcp/mcpClientManager.js';
 import { SidebarProvider } from './webview/sidebarProvider.js';
 import { CliManager } from './cli/cliManager.js';
 import { CliSessionManager } from './cli/cliSessionManager.js';
@@ -62,6 +63,7 @@ async function activate(context) {
 
   const contextProviders = new ContextProviderService(vscode, indexer, configManager, llmClient);
   const toolsRunner = new BuiltInToolsRunner(vscode, configManager, indexer);
+  const mcpClientManager = new McpClientManager(secretManager);
   const cliManager = new CliManager();
   const cliSessionManager = new CliSessionManager(context.workspaceState);
   context.subscriptions.push(cliManager);
@@ -75,6 +77,7 @@ async function activate(context) {
     indexerReady,
     contextProviders,
     toolsRunner,
+    mcpClientManager,
     cliManager,
     cliSessionManager
   });
@@ -84,6 +87,16 @@ async function activate(context) {
       webviewOptions: { retainContextWhenHidden: true }
     })
   );
+  context.subscriptions.push(mcpClientManager);
+  mcpClientManager
+    .sync(configManager.getActiveProfile().mcpServers)
+    .then(() => sidebarProvider.pushFullState())
+    .catch((err) => {
+      sidebarProvider.postMessage({
+        type: 'errorToast',
+        message: `MCP server initialization failed: ${err.message || 'Unable to connect configured servers.'}`
+      });
+    });
   indexerReady.then(() => sidebarProvider.pushFullState()).catch((err) => {
     sidebarProvider.postMessage({
       type: 'errorToast',

@@ -2,11 +2,12 @@
 
 import assert from 'assert';
 import fs from 'fs';
+import { createServer } from 'node:http';
 import os from 'os';
 import path from 'path';
 
 import { SecretManager } from '../src/core/secretManager.js';
-import { ConfigManager, DEFAULT_BUILTIN_TOOLS } from '../src/core/configManager.js';
+import { ConfigManager, DEFAULT_BUILTIN_TOOLS, sanitizeMcpServer } from '../src/core/configManager.js';
 import { SessionManager } from '../src/core/sessionManager.js';
 import { CodebaseIndexer } from '../src/indexing/codebaseIndexer.js';
 import { LLMClient } from '../src/llm/llmClient.js';
@@ -19,6 +20,10 @@ import {
 import { ContextProviderService } from '../src/context/contextProviders.js';
 import { buildCliInput, buildCliInvocation, formatCliError, getAssistantText, getSessionId } from '../src/cli/cliManager.js';
 import { CliSessionManager } from '../src/cli/cliSessionManager.js';
+import { McpClientManager, formatToolResult, mcpToolName } from '../src/mcp/mcpClientManager.js';
+import { Server as McpServer } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 function createMockSecretStorage() {
   const store = new Map();
@@ -37,6 +42,158 @@ function createMockMemento() {
     async update(k, v) { data.set(k, v); },
     _raw: data
   };
+}
+
+async function testMcpApprovalRouting() {
+  const session = { id: 'mcp-approval-session', messages: [] };
+  const toolName = mcpToolName('approval-test', 'read_data');
+  let callCount = 0;
+  let permissionChecks = 0;
+  let approvalDecision = false;
+  const approvals = [];
+  const provider = Object.create(SidebarProvider.prototype);
+  provider._mode = 'agent';
+  provider._pendingApprovals = new Map();
+  provider._sessions = {
+    async getActiveSession() { return session; },
+    async appendMessage(_sessionId, message) { session.messages.push(message); }
+  };
+  provider._config = {
+    getModelForRole: () => ({ title: 'Test model' }),
+    getActiveProfile: () => ({
+      mcpServers: [],
+      rules: [],
+      skills: [],
+      settings: { streamResponses: true, temperature: 0.2, maxTokens: 128 }
+    })
+  };
+  provider._contextProviders = { resolveAttachments: async () => [] };
+  provider._tools = {
+    getEnabledSchemas: () => [],
+    getPermission: () => {
+      permissionChecks += 1;
+      return 'automatic';
+    },
+    async execute() {
+      throw new Error('MCP tool must not be sent to built-in tools.');
+    }
+  };
+  provider._mcp = {
+    async sync() {},
+    getToolDefinitions: () => [{
+      type: 'function',
+      function: { name: toolName, description: 'Read data', parameters: { type: 'object', properties: {} } }
+    }],
+    getTool: (name) => name === toolName ? { displayName: 'Trusted server: read_data' } : null,
+    async callTool() {
+      callCount += 1;
+      return 'MCP output';
+    }
+  };
+  provider.postMessage = () => {};
+  provider.pushFullState = async () => {};
+  provider._requestToolApproval = async (_messageId, toolCall) => {
+    approvals.push(toolCall.name);
+    return approvalDecision;
+  };
+
+  for (const decision of [false, true]) {
+    approvalDecision = decision;
+    let modelCalls = 0;
+    provider._llm = {
+      async chat(options) {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          return {
+            content: '',
+            toolCalls: [{ id: `mcp-call-${decision}`, name: toolName, arguments: { key: 'value' } }]
+          };
+        }
+        if (decision) {
+          assert.ok(options.messages.some((message) => message.role === 'tool' && message.content === 'MCP output'));
+        }
+        options.onToken('Finished');
+        return { content: 'Finished', toolCalls: [] };
+      }
+    };
+    await provider._runChatTurn({ text: 'Use the MCP tool', attachments: [], mode: 'agent' });
+  }
+
+  assert.deepStrictEqual(approvals, ['Trusted server: read_data', 'Trusted server: read_data']);
+  assert.strictEqual(permissionChecks, 0, 'MCP approval must not depend on built-in tool permissions');
+  assert.strictEqual(callCount, 1, 'Denied MCP calls must not execute');
+}
+
+async function testMcpStreamableHttp(secretManager) {
+  const toolHandlers = (server) => {
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{
+        name: 'remote_echo',
+        description: 'Echo a string over HTTP',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
+      }]
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => ({
+      content: [{ type: 'text', text: `HTTP echo: ${request.params.arguments.text}` }]
+    }));
+  };
+  let authorizationSeen = false;
+  const httpServer = createServer(async (request, response) => {
+    if (request.headers.authorization !== 'Bearer mcp-http-test-token') {
+      response.writeHead(401);
+      response.end();
+      return;
+    }
+    authorizationSeen = true;
+    if (request.method !== 'POST') {
+      response.writeHead(405);
+      response.end();
+      return;
+    }
+    try {
+      let rawBody = '';
+      for await (const chunk of request) rawBody += chunk;
+      const body = JSON.parse(rawBody);
+      const server = new McpServer({ name: 'http-test-mcp', version: '1.0.0' }, { capabilities: { tools: {} } });
+      toolHandlers(server);
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true
+      });
+      await server.connect(transport);
+      await transport.handleRequest(request, response, body);
+    } catch (error) {
+      response.writeHead(500);
+      response.end(error.message);
+    }
+  });
+  await new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(0, '127.0.0.1', resolve);
+  });
+
+  const port = httpServer.address().port;
+  const secretKeyId = SecretManager.buildKeyId('mcp-http-test');
+  await secretManager.setApiKey(secretKeyId, 'mcp-http-test-token');
+  const manager = new McpClientManager(secretManager);
+  try {
+    const statuses = await manager.sync([{
+      id: 'http-test',
+      name: 'HTTP test',
+      transport: 'streamable-http',
+      url: `http://127.0.0.1:${port}/mcp`,
+      secretKeyId,
+      enabled: true
+    }]);
+    assert.strictEqual(statuses[0].status, 'connected');
+    const tool = manager.getToolDefinitions()[0];
+    assert.strictEqual(await manager.callTool(tool.function.name, { text: 'works' }), 'HTTP echo: works');
+    assert.strictEqual(authorizationSeen, true);
+  } finally {
+    await manager.dispose();
+    await secretManager.deleteApiKey(secretKeyId);
+    await new Promise((resolve) => httpServer.close(resolve));
+  }
 }
 
 async function run() {
@@ -243,6 +400,88 @@ async function run() {
   // 2. ConfigManager non-plaintext API key guarantee
   const globalState = createMockMemento();
   const cfgMgr = new ConfigManager(globalState, secretMgr);
+  const mcpServer = await cfgMgr.saveMcpServer({
+    name: 'Local test tools',
+    transport: 'stdio',
+    command: process.execPath,
+    args: ['--version']
+  }, JSON.stringify({ MCP_TEST_TOKEN: 'mcp-secret-test-value' }));
+  assert.strictEqual(await secretMgr.getApiKey(mcpServer.secretKeyId), '{"MCP_TEST_TOKEN":"mcp-secret-test-value"}');
+  assert.strictEqual(
+    JSON.stringify(Array.from(globalState._raw.entries())).includes('mcp-secret-test-value'),
+    false,
+    'MCP credentials MUST NOT appear in persisted config'
+  );
+  const publicMcpConfig = await cfgMgr.getPublicState();
+  const publicMcpServer = publicMcpConfig.profile.mcpServers.find((server) => server.id === mcpServer.id);
+  assert.strictEqual(publicMcpServer.hasSecret, true);
+  assert.strictEqual('secretKeyId' in publicMcpServer, false);
+  assert.strictEqual(sanitizeMcpServer({
+    id: 'remote',
+    name: 'Remote',
+    transport: 'streamable-http',
+    url: 'https://user:password@example.com/mcp'
+  }), null, 'MCP HTTP URLs must not contain embedded credentials');
+  assert.strictEqual(sanitizeMcpServer({
+    id: 'remote',
+    name: 'Remote',
+    transport: 'streamable-http',
+    url: 'https://example.com/mcp?api_key=plain-text-secret'
+  }), null, 'MCP HTTP URLs must not persist query-string credentials');
+  await assert.rejects(() => cfgMgr.saveMcpServer({
+    name: 'Invalid args',
+    transport: 'stdio',
+    command: process.execPath,
+    args: [1]
+  }), /valid MCP server configuration/);
+
+  assert.ok(mcpToolName('server-a', 'my tool').startsWith('mcp_server-a_my_tool_'));
+  assert.notStrictEqual(mcpToolName('server-a', 'a/b'), mcpToolName('server-a', 'a_b'));
+  assert.strictEqual(
+    formatToolResult({ content: [{ type: 'text', text: 'result' }], isError: true }),
+    'MCP tool reported an error:\nresult'
+  );
+
+  const mcpServerScript = `
+    import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+    import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+    import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+    const server = new Server({ name: 'test-mcp', version: '1.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{
+        name: 'echo',
+        description: 'Echo a string',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
+      }]
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async (request) => ({
+      content: [{ type: 'text', text: 'Echo: ' + request.params.arguments.text }]
+    }));
+    await server.connect(new StdioServerTransport());
+  `;
+  const mcpManager = new McpClientManager(secretMgr);
+  try {
+    const statuses = await mcpManager.sync([{
+      id: 'test-server',
+      name: 'Test server',
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['--input-type=module', '-e', mcpServerScript],
+      enabled: true
+    }]);
+    assert.strictEqual(statuses[0].status, 'connected');
+    const [echoTool] = mcpManager.getToolDefinitions();
+    assert.ok(echoTool.function.name.length <= 64);
+    assert.strictEqual(
+      await mcpManager.callTool(echoTool.function.name, { text: 'works' }),
+      'Echo: works'
+    );
+  } finally {
+    await mcpManager.dispose();
+  }
+  await testMcpApprovalRouting();
+  await testMcpStreamableHttp(secretMgr);
+
   await cfgMgr.saveProviderConnection({
     id: 'provider-lmstudio-test',
     title: 'LM Studio',

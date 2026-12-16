@@ -181,6 +181,7 @@ function createDefaultConfigProfile(id = 'main', name = 'Main Config') {
         enabled: true
       }
     ],
+    mcpServers: [],
     toolsEnabled: true,
     tools: DEFAULT_BUILTIN_TOOLS.map((t) => ({ ...t })),
     providerConnections: [],
@@ -301,6 +302,9 @@ class ConfigManager {
                 ...connection,
                 models: Array.isArray(connection.models) ? connection.models : []
               }))
+            : [],
+          mcpServers: Array.isArray(p.mcpServers)
+            ? p.mcpServers.map(sanitizeMcpServer).filter(Boolean)
             : [],
           tools: this._mergeTools(p.tools),
           indexing: {
@@ -699,6 +703,66 @@ class ConfigManager {
     await this._save();
   }
 
+  async saveMcpServer(serverInput, credentials) {
+    const profile = this.getActiveProfile();
+    const id = typeof serverInput?.id === 'string' && serverInput.id
+      ? serverInput.id
+      : `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const server = sanitizeMcpServer({ ...serverInput, id });
+    if (!server) throw new Error('Provide a valid MCP server configuration.');
+
+    const existing = (profile.mcpServers || []).find((candidate) => candidate.id === id);
+    server.secretKeyId = existing?.secretKeyId || SecretManager.buildKeyId(`mcp-${id}`);
+    if (existing && existing.transport !== server.transport && !credentials) {
+      await this._secrets.deleteApiKey(server.secretKeyId);
+    }
+
+    if (server.transport === 'stdio') {
+      if (credentials) {
+        let env;
+        try {
+          env = JSON.parse(credentials);
+        } catch (error) {
+          throw new Error(`Environment variables must be valid JSON: ${error.message}`);
+        }
+        if (!env || typeof env !== 'object' || Array.isArray(env)) {
+          throw new Error('Environment variables must be a JSON object of string values.');
+        }
+        for (const [key, value] of Object.entries(env)) {
+          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== 'string') {
+            throw new Error('Environment variable names must be valid, and values must be strings.');
+          }
+        }
+        if (Buffer.byteLength(JSON.stringify(env), 'utf8') > 8192) {
+          throw new Error('MCP environment variables must total 8 KB or less.');
+        }
+        await this._secrets.setApiKey(server.secretKeyId, JSON.stringify(env));
+      }
+    } else if (credentials) {
+      const token = String(credentials).trim();
+      if (token.length > 8192 || /[\r\n]/.test(token)) {
+        throw new Error('The MCP bearer token must be 8 KB or less and cannot contain line breaks.');
+      }
+      await this._secrets.setApiKey(server.secretKeyId, token);
+    }
+
+    if (!Array.isArray(profile.mcpServers)) profile.mcpServers = [];
+    const index = profile.mcpServers.findIndex((candidate) => candidate.id === id);
+    if (index === -1) profile.mcpServers.push(server);
+    else profile.mcpServers[index] = server;
+    await this._save();
+    return server;
+  }
+
+  async deleteMcpServer(serverId) {
+    const profile = this.getActiveProfile();
+    const server = (profile.mcpServers || []).find((candidate) => candidate.id === serverId);
+    if (!server) return;
+    await this._secrets.deleteApiKey(server.secretKeyId);
+    profile.mcpServers = profile.mcpServers.filter((candidate) => candidate.id !== serverId);
+    await this._save();
+  }
+
   async updateIndexingSettings(patch) {
     const profile = this.getActiveProfile();
     profile.indexing = { ...profile.indexing, ...patch };
@@ -737,6 +801,15 @@ class ConfigManager {
         models: connection.models
       }))
     );
+    const mcpServers = await Promise.all(
+      (profile.mcpServers || []).map(async (server) => {
+        const { secretKeyId, ...publicServer } = server;
+        return {
+          ...publicServer,
+          hasSecret: await this._secrets.hasApiKey(secretKeyId)
+        };
+      })
+    );
     const availableModelsByRole = Object.fromEntries(
       MODEL_ROLES.map((role) => [role, this._getModelOptions(profile, role)])
     );
@@ -748,18 +821,68 @@ class ConfigManager {
         ...profile,
         models: modelsWithSecretStatus,
         providerConnections,
+        mcpServers,
         availableModelsByRole
       }
     };
   }
 }
 
+function sanitizeMcpServer(input) {
+  if (!input || typeof input !== 'object') return null;
+  const id = typeof input.id === 'string' ? input.id.trim().slice(0, 100) : '';
+  const name = typeof input.name === 'string'
+    ? input.name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80)
+    : '';
+  const transport = input.transport;
+  if (!id || !name || !['stdio', 'streamable-http'].includes(transport)) return null;
+
+  if (transport === 'stdio') {
+    const command = typeof input.command === 'string' ? input.command.trim().slice(0, 500) : '';
+    const args = Array.isArray(input.args) ? input.args : [];
+    if (!command || args.length > 128 || args.some((arg) => typeof arg !== 'string' || arg.length > 2000)) {
+      return null;
+    }
+    return {
+      id,
+      name,
+      transport,
+      command,
+      args: args.map((arg) => arg.slice(0, 2000)),
+      ...(typeof input.cwd === 'string' && input.cwd.trim() ? { cwd: input.cwd.trim().slice(0, 1000) } : {}),
+      enabled: input.enabled !== false,
+      secretKeyId: SecretManager.buildKeyId(`mcp-${id}`)
+    };
+  }
+
+  let url;
+  try {
+    url = new URL(String(input.url || ''));
+  } catch (_) {
+    return null;
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  const sensitiveQueryKeys = new Set([
+    'access_token', 'api_key', 'apikey', 'auth', 'authorization', 'key', 'secret', 'token'
+  ]);
+  if ([...url.searchParams.keys()].some((key) => sensitiveQueryKeys.has(key.toLowerCase()))) return null;
+  return {
+    id,
+    name,
+    transport,
+    url: url.toString(),
+    enabled: input.enabled !== false,
+    secretKeyId: SecretManager.buildKeyId(`mcp-${id}`)
+  };
+}
+
 const configManagerExports = {
   ConfigManager,
   DEFAULT_BUILTIN_TOOLS,
   createDefaultConfigProfile,
-  sanitizeModel
+  sanitizeModel,
+  sanitizeMcpServer
 };
 
-export { ConfigManager, DEFAULT_BUILTIN_TOOLS, createDefaultConfigProfile, sanitizeModel };
+export { ConfigManager, DEFAULT_BUILTIN_TOOLS, createDefaultConfigProfile, sanitizeModel, sanitizeMcpServer };
 export default configManagerExports;

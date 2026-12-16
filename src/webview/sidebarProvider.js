@@ -112,6 +112,7 @@ class SidebarProvider {
     this._indexerReady = services.indexerReady;
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
+    this._mcp = services.mcpClientManager;
     this._cli = services.cliManager;
     this._cliSessions = services.cliSessionManager;
 
@@ -155,6 +156,7 @@ class SidebarProvider {
         mode: this._mode,
         config: publicConfig,
         indexStatus: this._indexer.getStatus(),
+        mcpServers: this._mcp?.getServerStatus(publicConfig.profile.mcpServers || []) || [],
         activeSession,
         lastSessionSummary: lastSession
           ? { id: lastSession.id, title: lastSession.title, messageCount: lastSession.messages.length }
@@ -484,6 +486,7 @@ class SidebarProvider {
 
         case 'setActiveProfile':
           await this._config.setActiveProfile(msg.profileId);
+          await this._mcp?.sync(this._config.getActiveProfile().mcpServers || []);
           await this.pushFullState();
           break;
 
@@ -494,6 +497,7 @@ class SidebarProvider {
 
         case 'deleteProfile':
           await this._config.deleteProfile(msg.profileId);
+          await this._mcp?.sync(this._config.getActiveProfile().mcpServers || []);
           await this.pushFullState();
           break;
 
@@ -514,6 +518,23 @@ class SidebarProvider {
 
         case 'deleteSkill':
           await this._config.deleteSkill(msg.skillId);
+          await this.pushFullState();
+          break;
+
+        case 'saveMcpServer':
+          await this._config.saveMcpServer(msg.server, msg.credentials);
+          await this._mcp.sync(this._config.getActiveProfile().mcpServers, { reconnect: true });
+          await this.pushFullState();
+          break;
+
+        case 'deleteMcpServer':
+          await this._config.deleteMcpServer(msg.serverId);
+          await this._mcp.sync(this._config.getActiveProfile().mcpServers);
+          await this.pushFullState();
+          break;
+
+        case 'refreshMcpServers':
+          await this._mcp.sync(this._config.getActiveProfile().mcpServers, { reconnect: true });
           await this.pushFullState();
           break;
 
@@ -1179,6 +1200,7 @@ class SidebarProvider {
     }
 
     const profile = this._config.getActiveProfile();
+    if (mode === 'agent') await this._mcp?.sync(profile.mcpServers || []);
     const activeRules = profile.rules.filter((r) => r.enabled);
     const requestedSkillIds = new Set(Array.isArray(msg.skillIds) ? msg.skillIds : []);
     const lowerUserText = userText.toLowerCase();
@@ -1283,7 +1305,9 @@ class SidebarProvider {
       modelTitle: chatModel.title
     });
 
-    const tools = mode === 'agent' ? this._tools.getEnabledSchemas() : [];
+    const tools = mode === 'agent'
+      ? [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])]
+      : [];
     let accumulatedText = '';
     let outputLimitWarning = '';
 
@@ -1336,13 +1360,18 @@ class SidebarProvider {
         });
 
         for (const tc of result.toolCalls) {
-          let perm = this._tools.getPermission(tc.name);
-          if (perm === 'automatic' && this._tools.requiresApproval?.(tc.name, tc.arguments)) {
+          const mcpTool = this._mcp?.getTool(tc.name);
+          let perm = mcpTool ? 'ask_first' : this._tools.getPermission(tc.name);
+          if (!mcpTool && perm === 'automatic' && this._tools.requiresApproval?.(tc.name, tc.arguments)) {
             perm = 'ask_first';
           }
           let approved = perm === 'automatic';
           if (perm === 'ask_first') {
-            approved = await this._requestToolApproval(assistantMsgId, tc, abortController.signal);
+            approved = await this._requestToolApproval(
+              assistantMsgId,
+              mcpTool ? { ...tc, name: mcpTool.displayName } : tc,
+              abortController.signal
+            );
           }
           if (abortController.signal.aborted) {
             const abortError = new Error('Generation stopped.');
@@ -1355,7 +1384,9 @@ class SidebarProvider {
             toolOutput = `User denied execution of tool "${tc.name}".`;
           } else {
             try {
-              toolOutput = await this._tools.execute(tc.name, tc.arguments);
+              toolOutput = mcpTool
+                ? await this._mcp.callTool(tc.name, tc.arguments, mcpTool)
+                : await this._tools.execute(tc.name, tc.arguments);
             } catch (toolErr) {
               toolOutput = `Tool error: ${toolErr.message}`;
             }

@@ -4,6 +4,7 @@ import { SecretManager } from './secretManager.js';
 
 const STORAGE_KEY = 'codepilot.config.v1';
 const MODEL_ROLES = ['chat', 'autocomplete', 'edit', 'apply', 'embed', 'rerank'];
+const PROVIDERS_WITHOUT_API_KEY = new Set(['ollama', 'lmstudio']);
 
 function providerModelReference(providerId, modelId) {
   return `provider:${encodeURIComponent(providerId)}:${encodeURIComponent(modelId)}`;
@@ -417,7 +418,7 @@ class ConfigManager {
       title: String(connectionInput.title || provider).trim(),
       provider,
       apiBase: String(connectionInput.apiBase || '').trim(),
-      requiresApiKey: provider !== 'ollama',
+      requiresApiKey: !PROVIDERS_WITHOUT_API_KEY.has(provider),
       secretKeyId,
       completionOptions: normalizeCompletionOptions(connectionInput.completionOptions, provider),
       models: connectionInput.models

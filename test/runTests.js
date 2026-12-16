@@ -243,6 +243,28 @@ async function run() {
   // 2. ConfigManager non-plaintext API key guarantee
   const globalState = createMockMemento();
   const cfgMgr = new ConfigManager(globalState, secretMgr);
+  await cfgMgr.saveProviderConnection({
+    id: 'provider-lmstudio-test',
+    title: 'LM Studio',
+    provider: 'lmstudio',
+    apiBase: 'http://localhost:1234/v1',
+    models: [{ id: 'local-model', label: 'Local Model', roles: ['chat'] }]
+  }, '');
+  const savedLocalConnection = cfgMgr.getActiveProfile().providerConnections.find(
+    (connection) => connection.id === 'provider-lmstudio-test'
+  );
+  assert.strictEqual(savedLocalConnection.requiresApiKey, false);
+  await cfgMgr.saveProviderConnection({
+    id: 'provider-huggingface-test',
+    title: 'Hugging Face',
+    provider: 'huggingface',
+    apiBase: 'https://router.huggingface.co/v1',
+    models: [{ id: 'org/model:provider', label: 'Hosted Model', roles: ['chat'] }]
+  }, 'hf-test-token');
+  const savedHuggingFaceConnection = cfgMgr.getActiveProfile().providerConnections.find(
+    (connection) => connection.id === 'provider-huggingface-test'
+  );
+  assert.strictEqual(savedHuggingFaceConnection.requiresApiKey, true);
   await cfgMgr.saveModel(
     {
       id: 'model-openai-gpt4o',
@@ -362,9 +384,11 @@ async function run() {
   const originalFetch = global.fetch;
   let requestUrl = '';
   let requestBody = null;
+  let requestHeaders = {};
   try {
     global.fetch = async (url, request) => {
       requestUrl = url;
+      requestHeaders = request.headers || {};
       requestBody = JSON.parse(request.body);
       if (requestBody.model === 'gpt-test') {
         assert.strictEqual(request.headers.Authorization, 'Bearer temporary-test-key');
@@ -417,6 +441,33 @@ async function run() {
     assert.strictEqual(requestBody.top_p, 0.85);
     assert.strictEqual(requestBody.frequency_penalty, 0.1);
     assert.strictEqual(requestBody.presence_penalty, 0.2);
+
+    await llmClient.chat({
+      modelConfig: {
+        title: 'LM Studio local',
+        provider: 'lmstudio',
+        model: 'local-model',
+        requiresApiKey: false
+      },
+      messages: [{ role: 'user', content: 'Hello' }],
+      stream: false
+    });
+    assert.strictEqual(requestUrl, 'http://localhost:1234/v1/chat/completions');
+    assert.strictEqual(requestHeaders.Authorization, undefined);
+
+    await llmClient.chat({
+      modelConfig: {
+        title: 'Hugging Face',
+        provider: 'huggingface',
+        model: 'org/model:provider',
+        requiresApiKey: true
+      },
+      apiKey: 'hf-test-token',
+      messages: [{ role: 'user', content: 'Hello' }],
+      stream: false
+    });
+    assert.strictEqual(requestUrl, 'https://router.huggingface.co/v1/chat/completions');
+    assert.strictEqual(requestHeaders.Authorization, 'Bearer hf-test-token');
 
     await llmClient.chat({
       modelConfig: {
@@ -854,6 +905,24 @@ async function run() {
           }
         };
       }
+      if (String(url) === 'http://localhost:1234/v1/models') {
+        assert.strictEqual(request.headers.Authorization, undefined);
+        return {
+          ok: true,
+          async json() {
+            return { data: [{ id: 'local-qwen', name: 'Local Qwen' }] };
+          }
+        };
+      }
+      if (String(url) === 'https://router.huggingface.co/v1/models') {
+        assert.strictEqual(request.headers.Authorization, 'Bearer catalog-test-key');
+        return {
+          ok: true,
+          async json() {
+            return { data: [{ id: 'org/model:provider', name: 'Hosted Model' }] };
+          }
+        };
+      }
       throw new Error(`Unexpected model catalog URL: ${url}`);
     };
     const anthropicModels = await llmClient.listModels({
@@ -905,6 +974,24 @@ async function run() {
     assert.deepStrictEqual(
       openAiModels.map(({ id, label }) => ({ id, label })),
       [{ id: 'gpt-custom', label: 'GPT Custom' }]
+    );
+    const lmStudioModels = await llmClient.listModels({
+      title: 'LM Studio',
+      provider: 'lmstudio',
+      requiresApiKey: false
+    });
+    assert.deepStrictEqual(
+      lmStudioModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'local-qwen', label: 'Local Qwen' }]
+    );
+    const huggingFaceModels = await llmClient.listModels({
+      title: 'Hugging Face',
+      provider: 'huggingface',
+      requiresApiKey: true
+    }, 'catalog-test-key');
+    assert.deepStrictEqual(
+      huggingFaceModels.map(({ id, label }) => ({ id, label })),
+      [{ id: 'org/model:provider', label: 'Hosted Model' }]
     );
     global.fetch = catalogFetch;
 

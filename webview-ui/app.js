@@ -45,7 +45,22 @@
     cohere: { base: 'https://api.cohere.com/v2', needsKey: true },
     jina: { base: 'https://api.jina.ai/v1', needsKey: true },
     ollama: { base: 'http://localhost:11434/v1', needsKey: false },
+    lmstudio: { base: 'http://localhost:1234/v1', needsKey: false },
+    huggingface: { base: 'https://router.huggingface.co/v1', needsKey: true },
     custom: { base: 'https://api.openai.com/v1', needsKey: true }
+  };
+  const PROVIDER_TITLES = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    gemini: 'Google Gemini',
+    openrouter: 'OpenRouter',
+    voyage: 'Voyage AI',
+    cohere: 'Cohere',
+    jina: 'Jina AI',
+    ollama: 'Ollama',
+    lmstudio: 'LM Studio',
+    huggingface: 'Hugging Face',
+    custom: 'Custom OpenAI-Compatible'
   };
 
   // DOM refs
@@ -1850,7 +1865,9 @@
     { key: 'openai', title: 'ChatGPT (OpenAI)' },
     { key: 'anthropic', title: 'Claude (Anthropic)' },
     { key: 'openrouter', title: 'OpenRouter' },
+    { key: 'huggingface', title: 'Hugging Face' },
     { key: 'ollama', title: 'Ollama (Local)' },
+    { key: 'lmstudio', title: 'LM Studio (Local)' },
     { key: 'custom', title: 'Custom' }
   ];
 
@@ -2617,9 +2634,17 @@
     modelIdTestStatus.textContent = '';
   }
 
-  function updateModelCatalogHint() {
-    modelCatalogStatus.textContent =
-      'Optional — leave blank and click Save Model to auto-load all available models for this provider, or load/enter a specific model ID.';
+  function updateModelCatalogHint(provider) {
+    if (provider === 'lmstudio') {
+      modelCatalogStatus.textContent =
+        'Start the LM Studio local server and load a model first. The default API URL is http://localhost:1234/v1; model IDs come from the running server.';
+    } else if (provider === 'huggingface') {
+      modelCatalogStatus.textContent =
+        'Use a Hugging Face token with Inference Providers permission. Model IDs may include a provider suffix, for example organization/model:provider.';
+    } else {
+      modelCatalogStatus.textContent =
+        'Optional — leave blank and click Save Model to auto-load all available models for this provider, or load/enter a specific model ID.';
+    }
   }
 
   function formatModelCatalogError(error) {
@@ -2640,6 +2665,10 @@
       slugInput.placeholder = 'e.g., jina-reranker-v3';
     } else if (provider === 'anthropic') {
       slugInput.placeholder = 'Auto-select a Claude model or enter its model ID';
+    } else if (provider === 'lmstudio') {
+      slugInput.placeholder = 'Enter a model ID shown in LM Studio';
+    } else if (provider === 'huggingface') {
+      slugInput.placeholder = 'e.g., organization/model:provider';
     } else {
       slugInput.placeholder = 'Enter a model ID';
     }
@@ -2668,6 +2697,11 @@
     document.getElementById('field-model-base').value =
       existing?.apiBase || PROVIDER_DEFAULTS[provider]?.base || PROVIDER_DEFAULTS.openai.base;
     document.getElementById('field-model-apikey').value = '';
+    document.getElementById('field-model-apikey').placeholder = existing?.hasApiKey
+      ? 'Leave blank to keep existing key'
+      : provider === 'huggingface'
+        ? 'Hugging Face token (Inference Providers permission)'
+        : 'Optional for this provider';
     invalidateModelIdTest();
     const generation = existing?.completionOptions || {};
     document.getElementById('field-model-temperature').value = generation.temperature ?? '';
@@ -2681,7 +2715,11 @@
     updateModelOptionFields(provider);
     document.getElementById('secret-status-hint').textContent = existing?.hasApiKey
       ? `Current key stored securely (${existing.maskedApiKey}). Leave blank to keep it.`
-      : 'Stored privately in OS keychain (SecretStorage) — never saved in plain text.';
+      : provider === 'lmstudio' || provider === 'ollama'
+        ? 'This local provider does not require an API key.'
+        : provider === 'huggingface'
+          ? 'Use a Hugging Face token with Inference Providers permission. It is stored privately in VS Code SecretStorage.'
+          : 'Stored privately in OS keychain (SecretStorage) — never saved in plain text.';
 
     const roles = existing?.roles || [defaultRole];
     formModel.querySelectorAll('input[name="role"]').forEach((cb) => {
@@ -2695,10 +2733,18 @@
     if (provider !== modelModalProvider) {
       document.getElementById('field-model-slug').value = '';
       document.getElementById('field-model-apikey').value = '';
+      document.getElementById('field-model-apikey').placeholder =
+        provider === 'huggingface'
+          ? 'Hugging Face token (Inference Providers permission)'
+          : 'Optional for this provider';
       invalidateModelCatalog();
       if (modelModalExisting && provider !== modelModalExisting.provider) {
         document.getElementById('secret-status-hint').textContent =
-          'Provider changed. Enter an API key for the new provider; the previous provider key will not be reused.';
+          PROVIDER_DEFAULTS[provider]?.needsKey === false
+            ? 'This local provider does not require an API key.'
+            : provider === 'huggingface'
+              ? 'Use a Hugging Face token with Inference Providers permission. The token is stored securely.'
+              : 'Provider changed. Enter an API key for the new provider; the previous provider key will not be reused.';
       } else {
         document.getElementById('secret-status-hint').textContent = modelModalExisting?.hasApiKey
           ? `Current key stored securely (${modelModalExisting.maskedApiKey}). Leave blank to keep it.`
@@ -2879,11 +2925,11 @@
 
   function openProviderModal(existing = null) {
     document.getElementById('modal-provider-title').textContent =
-      existing ? 'Edit Cloud Provider' : 'Connect Cloud Provider';
+      existing ? 'Edit Provider Connection' : 'Connect Provider';
     document.getElementById('field-provider-connection-id').value = existing?.id || '';
     const provider = existing?.provider || 'anthropic';
     document.getElementById('field-provider-title').value =
-      existing?.title || provider.charAt(0).toUpperCase() + provider.slice(1);
+      existing?.title || PROVIDER_TITLES[provider] || provider;
     providerSelect.value = provider;
     providerBaseInput.value =
       existing?.apiBase || PROVIDER_DEFAULTS[provider]?.base || '';
@@ -2892,7 +2938,14 @@
     renderProviderModelPreview(loadedProviderModels);
     providerCatalogStatus.textContent = existing?.hasApiKey
       ? `Connected (${existing.maskedApiKey}). Paste a new key to update, or reload models.`
-      : 'Paste your API key to automatically load all models available on your account.';
+      : PROVIDER_DEFAULTS[provider]?.needsKey === false
+        ? 'Start the local server and load a model before loading its available model IDs.'
+        : provider === 'huggingface'
+          ? 'Enter a Hugging Face token with Inference Providers permission to load models.'
+          : 'Paste your API key to automatically load all models available on your account.';
+    providerApiKeyInput.placeholder = provider === 'huggingface'
+      ? 'Hugging Face token (Inference Providers permission)'
+      : 'Leave blank to keep existing key';
     modalProvider.classList.remove('hidden');
   }
 
@@ -2919,7 +2972,9 @@
     const requestId = ++providerCatalogRequestId;
     providerLoadBtn.disabled = true;
     providerLoadBtn.textContent = 'Loading...';
-    providerCatalogStatus.textContent = 'Fetching available models from your account...';
+    providerCatalogStatus.textContent = PROVIDER_DEFAULTS[provider]?.needsKey === false
+      ? 'Loading models from the local server...'
+      : 'Fetching available models from your account...';
 
     vscode.postMessage({
       type: 'listProviderModels',
@@ -2941,12 +2996,24 @@
   providerSelect.addEventListener('change', () => {
     const provider = providerSelect.value;
     providerBaseInput.value = PROVIDER_DEFAULTS[provider]?.base || '';
+    providerApiKeyInput.placeholder = provider === 'huggingface'
+      ? 'Hugging Face token (Inference Providers permission)'
+      : 'Leave blank to keep existing key';
     const titleInput = document.getElementById('field-provider-title');
-    if (!titleInput.value.trim() || Object.keys(PROVIDER_DEFAULTS).includes(titleInput.value.trim().toLowerCase())) {
-      titleInput.value = provider.charAt(0).toUpperCase() + provider.slice(1);
+    const currentTitle = titleInput.value.trim().toLowerCase();
+    const isDefaultTitle = !currentTitle ||
+      Object.keys(PROVIDER_TITLES).some((key) => key.toLowerCase() === currentTitle) ||
+      Object.values(PROVIDER_TITLES).some((title) => title.toLowerCase() === currentTitle);
+    if (isDefaultTitle) {
+      titleInput.value = PROVIDER_TITLES[provider] || provider;
     }
     loadedProviderModels = [];
     renderProviderModelPreview([]);
+    providerCatalogStatus.textContent = PROVIDER_DEFAULTS[provider]?.needsKey === false
+      ? 'Start the local server and load a model before loading its available model IDs.'
+      : provider === 'huggingface'
+        ? 'Enter a Hugging Face token with Inference Providers permission to load models.'
+        : 'Paste your API key to automatically load all models available on your account.';
     triggerProviderModelFetch();
   });
 

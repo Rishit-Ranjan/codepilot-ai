@@ -375,7 +375,7 @@ class SidebarProvider {
                 title: pickerModel.title || pickerProvider,
                 provider: pickerProvider,
                 apiBase: String(pickerModel.apiBase || ''),
-                requiresApiKey: pickerProvider !== 'ollama',
+                requiresApiKey: !['ollama', 'lmstudio'].includes(pickerProvider),
                 secretKeyId: pickerModel.secretKeyId
               },
               '',
@@ -399,15 +399,19 @@ class SidebarProvider {
           break;
         }
 
-        case 'listModels': {
+        case 'listModels':
+        case 'listProviderModels': {
+          const responseType = msg.type === 'listProviderModels'
+            ? 'providerModelsListed'
+            : 'modelsListed';
           const provider = String(msg.provider || '');
           const allowedProviders = [
             'openai', 'anthropic', 'gemini', 'openrouter', 'voyage',
-            'cohere', 'jina', 'custom', 'ollama'
+            'cohere', 'jina', 'custom', 'ollama', 'lmstudio', 'huggingface'
           ];
           if (!allowedProviders.includes(provider)) {
             this.postMessage({
-              type: 'modelsListed',
+              type: responseType,
               requestId: msg.requestId,
               provider,
               error: 'Select a supported model provider.'
@@ -428,14 +432,14 @@ class SidebarProvider {
                 title: existingConnection?.title || existingModel?.title || provider,
                 provider,
                 apiBase: String(msg.apiBase || existingConnection?.apiBase || ''),
-                requiresApiKey: provider !== 'ollama',
+                requiresApiKey: !['ollama', 'lmstudio'].includes(provider),
                 secretKeyId: existingConnection?.secretKeyId || existingModel?.secretKeyId
               },
               typeof msg.apiKey === 'string' ? msg.apiKey : '',
               String(msg.role || 'chat')
             );
             this.postMessage({
-              type: 'modelsListed',
+              type: responseType,
               requestId: msg.requestId,
               provider,
               connectionId: msg.connectionId,
@@ -443,7 +447,7 @@ class SidebarProvider {
             });
           } catch (err) {
             this.postMessage({
-              type: 'modelsListed',
+              type: responseType,
               requestId: msg.requestId,
               provider,
               connectionId: msg.connectionId,
@@ -709,7 +713,7 @@ class SidebarProvider {
     };
     const allowedProviders = [
       'openai', 'anthropic', 'gemini', 'openrouter', 'voyage',
-      'cohere', 'jina', 'custom', 'ollama'
+      'cohere', 'jina', 'custom', 'ollama', 'lmstudio', 'huggingface'
     ];
     const allowedRoles = ['chat', 'edit', 'autocomplete', 'apply', 'embed', 'rerank'];
     if (!allowedProviders.includes(result.provider)) {
@@ -744,7 +748,7 @@ class SidebarProvider {
       provider: result.provider,
       model: result.modelId,
       apiBase: String(msg.apiBase || ''),
-      requiresApiKey: result.provider !== 'ollama',
+      requiresApiKey: !['ollama', 'lmstudio'].includes(result.provider),
       secretKeyId: existingModel?.secretKeyId,
       completionOptions: {}
     };
@@ -1651,6 +1655,8 @@ function formatProviderTestFailure(errorMessage, provider, modelId) {
     cohere: 'Cohere',
     jina: 'Jina AI',
     ollama: 'Ollama',
+    lmstudio: 'LM Studio',
+    huggingface: 'Hugging Face',
     custom: 'the configured provider'
   };
   const label = providerLabels[provider] || provider;

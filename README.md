@@ -117,6 +117,8 @@ Open **Models** in the sidebar settings. CodePilot Coder supports separate model
 Supported provider types include:
 
 - Ollama
+- LM Studio
+- Hugging Face Inference Providers
 - OpenAI
 - Anthropic
 - Google Gemini
@@ -153,6 +155,14 @@ The default configuration also includes a local `nomic-embed-text` embedding mod
 ```powershell
 ollama pull nomic-embed-text
 ```
+
+### LM Studio
+
+Start a model in LM Studio and enable its local server. The default OpenAI-compatible API URL is `http://localhost:1234/v1`; select **LM Studio (Local)** and load the model catalog or enter a model ID manually. No API key is required.
+
+### Hugging Face Inference Providers
+
+Create a Hugging Face access token with **Inference Providers** permission. Select **Hugging Face**, enter the token, and load the catalog or enter a supported model ID. The default OpenAI-compatible API URL is `https://router.huggingface.co/v1`. The token is stored in VS Code `SecretStorage`.
 
 ## Modes
 

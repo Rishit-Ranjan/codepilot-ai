@@ -39,6 +39,10 @@ class LLMClient {
         return 'https://api.jina.ai/v1';
       case 'ollama':
         return 'http://localhost:11434/v1';
+      case 'lmstudio':
+        return 'http://localhost:1234/v1';
+      case 'huggingface':
+        return 'https://router.huggingface.co/v1';
       case 'anthropic':
         return 'https://api.anthropic.com/v1';
       case 'gemini':

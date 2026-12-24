@@ -1036,7 +1036,7 @@ textarea:focus-visible,
   max-width: 100%;
   word-break: break-word;
   overflow-wrap: anywhere;
-  line-height: 1.55;
+  line-height: 1.48;
 }
 
 .cp-msg-body p:first-child { margin-top: 0; }
@@ -1045,7 +1045,7 @@ textarea:focus-visible,
 .cp-heading {
   font-weight: 700;
   line-height: 1.35;
-  margin: 0.55em 0 0.35em;
+  margin: 0.4em 0 0.25em;
 }
 
 .cp-heading-1 { font-size: 1.4em; }
@@ -1056,7 +1056,7 @@ textarea:focus-visible,
 .cp-heading-6 { font-size: 1em; }
 
 .cp-code-block {
-  margin: 8px 0;
+  margin: 5px 0;
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
@@ -1079,7 +1079,7 @@ textarea:focus-visible,
 
 .cp-code-block pre {
   margin: 0;
-  padding: 9px;
+  padding: 8px;
   max-height: 260px;
   overflow: auto;
   white-space: pre;
@@ -1087,7 +1087,7 @@ textarea:focus-visible,
   word-break: normal;
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .cp-code-block code { color: var(--vscode-editor-foreground, var(--fg)); }

@@ -1740,6 +1740,10 @@
         continue;
       }
       const line = lines[index];
+      if (!line.trim() && index > 0 && !lines[index - 1].trim()) {
+        index += 1;
+        continue;
+      }
       const heading = line.match(/^(#{1,6})\s+(.+)$/);
       if (heading) {
         const level = heading[1].length;

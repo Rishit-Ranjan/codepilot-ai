@@ -1497,13 +1497,29 @@
       : 'Dictate prompt; browser speech recognition may use an online service';
   }
 
-  function startVoiceDictation() {
+  async function startVoiceDictation() {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       showErrorToast(
         'Voice dictation is not supported in this VS Code build. On Windows, press Win+H to dictate into the prompt.'
       );
       return;
+    }
+
+    // Avoid invoking the browser prompt repeatedly when VS Code has already
+    // stored a denied decision for this webview origin.
+    try {
+      const permission = await navigator.permissions?.query({ name: 'microphone' });
+      if (permission?.state === 'denied') {
+        showErrorToast(
+          'Microphone permission is blocked for the VS Code window. Enable microphone access in Windows Settings > Privacy & security > Microphone, then reload this VS Code window. You can also use Win+H as a fallback.'
+        );
+        setDictationButtonActive(false);
+        return;
+      }
+    } catch (_) {
+      // Permissions API is not available in every VS Code webview; recognition
+      // will still provide its own permission result below.
     }
 
     const recognition = new SpeechRecognition();
@@ -1532,7 +1548,7 @@
     recognition.onerror = (event) => {
       if (event.error === 'aborted') return;
       const errorMessage = event.error === 'not-allowed' || event.error === 'service-not-allowed'
-        ? 'Microphone access was denied. Allow microphone access for VS Code and try again.'
+        ? 'Microphone access is blocked for the VS Code window. Enable microphone access in Windows Settings > Privacy & security > Microphone, reload VS Code, and try again. Win+H is available as a fallback.'
         : event.error === 'audio-capture'
           ? 'No microphone was found. Connect a microphone and try again.'
           : event.error === 'network'
@@ -1567,14 +1583,22 @@
       }
       return;
     }
-    startVoiceDictation();
+    startVoiceDictation().catch((error) => {
+      setDictationButtonActive(false);
+      showErrorToast(`Could not start voice dictation: ${error.message || 'permission check failed'}`);
+    });
   });
   btnCancelEdit.addEventListener('click', () => cancelMessageEdit());
   btnSend.addEventListener('click', () => sendCurrentMessage(false));
   document.getElementById('btn-send-active-file').addEventListener('click', () => {
     addAttachment({ provider: 'current_file', label: 'Current File' });
   });
-  document.getElementById('btn-stop').addEventListener('click', () => {
+  document.getElementById('btn-stop').addEventListener('click', (event) => {
+    event.preventDefault();
+    const stopButton = document.getElementById('btn-stop');
+    if (stopButton.disabled) return;
+    stopButton.disabled = true;
+    stopButton.textContent = 'Stopping…';
     vscode.postMessage({ type: 'stopGeneration' });
   });
 
@@ -3515,7 +3539,10 @@
         streamingSessionId = msg.sessionId;
         streamingModelTitle = msg.modelTitle || 'CodePilot Coder';
         streamingText = '';
-        document.getElementById('btn-stop').classList.remove('hidden');
+        const stopButton = document.getElementById('btn-stop');
+        stopButton.classList.remove('hidden');
+        stopButton.disabled = false;
+        stopButton.textContent = '■ Stop';
         renderMessages();
         break;
       }
@@ -3546,7 +3573,10 @@
           streamingSessionId = null;
           streamingModelTitle = '';
           streamingText = '';
-          document.getElementById('btn-stop').classList.add('hidden');
+          const stopButton = document.getElementById('btn-stop');
+          stopButton.classList.add('hidden');
+          stopButton.disabled = false;
+          stopButton.textContent = '■ Stop';
         }
         const updatedActiveSession = msg.message && upsertActiveSessionMessage(sessionId, msg.message);
         if (isCurrentStream || updatedActiveSession) renderMessages();
@@ -3564,7 +3594,10 @@
           streamingSessionId = null;
           streamingModelTitle = '';
           streamingText = '';
-          document.getElementById('btn-stop').classList.add('hidden');
+          const stopButton = document.getElementById('btn-stop');
+          stopButton.classList.add('hidden');
+          stopButton.disabled = false;
+          stopButton.textContent = '■ Stop';
           renderMessages();
         } else if (failedMessageId && appState?.activeSession?.id === msg.sessionId) {
           chatMessagesEl.querySelector(`[data-msg-id="${failedMessageId}"]`)?.remove();

@@ -727,19 +727,20 @@ textarea:focus-visible,
 
 .cp-attachment-picker { position: relative; flex: 0 0 auto; }
 .cp-attachment-popover {
-  position: fixed;
-  top: auto !important;
-  right: auto;
-  min-width: 150px;
-  width: max-content;
+  position: absolute;
+  top: calc(100% + 6px) !important;
+  bottom: auto;
+  right: 0;
+  min-width: 0 !important;
+  width: max-content !important;
   max-width: calc(100vw - 16px);
   box-sizing: border-box;
   flex-wrap: wrap;
   overflow: visible;
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 5px;
+  gap: 2px;
+  padding: 3px;
 }
 
 .cp-attachment-popover.hidden { display: none; }

@@ -1088,10 +1088,6 @@ class SidebarProvider {
       if (!target || target.role !== 'user') {
         throw new Error('The user prompt to edit could not be found.');
       }
-      if (Array.isArray(target.attachments) && target.attachments.length > 0) {
-        throw new Error('Prompts with attachments cannot be edited yet. Send a new message instead.');
-      }
-
       const text = typeof msg.text === 'string' ? msg.text.trim() : '';
       if (
         !text &&
@@ -1113,6 +1109,7 @@ class SidebarProvider {
         mode: ['chat', 'plan', 'agent'].includes(originalMessage.mode)
           ? originalMessage.mode
           : this._mode,
+        attachments: Array.isArray(originalMessage.attachments) ? originalMessage.attachments : [],
         skillIds: [...new Set([
           ...(Array.isArray(originalMessage.skillIds) ? originalMessage.skillIds : []),
           ...(Array.isArray(msg.skillIds) ? msg.skillIds : [])

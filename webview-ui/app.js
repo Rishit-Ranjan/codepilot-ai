@@ -1333,17 +1333,13 @@
       showToast('Wait for active or queued messages to finish before editing a prompt.');
       return;
     }
-    if ((message.attachments || []).length > 0) {
-      showToast('Prompts with attachments cannot be edited yet.');
-      return;
-    }
-
     draftBeforeEdit = chatInput.value;
     editingMessage = {
       id: message.id,
       sessionId,
       mode: message.mode,
-      skillIds: Array.isArray(message.skillIds) ? [...message.skillIds] : []
+      skillIds: Array.isArray(message.skillIds) ? [...message.skillIds] : [],
+      attachments: Array.isArray(message.attachments) ? message.attachments.map((attachment) => ({ ...attachment })) : []
     };
     chatInput.value = message.content || '';
     updateEditComposer();
@@ -1377,6 +1373,7 @@
     }
     const text = chatInput.value.trim();
     const attachments = [...attachedContext];
+    if (edit?.attachments?.length && attachments.length === 0) attachments.push(...edit.attachments);
     if (includeActiveFile && !attachments.some((a) => a.provider === 'current_file')) {
       attachments.push({ provider: 'current_file', label: 'Current File' });
     }
@@ -1761,23 +1758,8 @@
 
   function isMarkdownTable(lines, index) {
     if (index + 1 >= lines.length || !lines[index].includes('|')) return false;
-    const divider = splitTableRow(lines[index + 1]);
-    return divider.length > 0 && divider.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
-  }
-
-  /*
-   * Keep this fallback renderer deliberately small: it supports the table
-   * syntax produced by coding models without adding a runtime dependency.
-   */
-  function formatInlineTextLegacy(str) {
-    return String(str || '').split('\n').map((line, index, lines) => {
-        const heading = line.match(/^(#{1,6})\s+(.+)$/);
-        if (heading) {
-          const level = heading[1].length;
-          return `<div class="cp-heading cp-heading-${level}">${formatLine(heading[2])}</div>`;
-        }
-        return formatLine(line) + (index < lines.length - 1 ? '<br/>' : '');
-      }).join('');
+    const divider = String(lines[index + 1] || '').trim();
+    return /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(divider);
   }
 
   function bindCodeButtons(container) {
@@ -1825,7 +1807,6 @@
         const badge = m.role === 'user' ? `You (${escapeHtml(m.mode || 'chat')})` : escapeHtml(m.modelTitle || 'CodePilot Coder');
         const canEdit = m.role === 'user' &&
           !m.isPending &&
-          !(m.attachments || []).length &&
           !hasActiveStream &&
           pendingMessages.length === 0 &&
           pendingChatQueueCount === 0;

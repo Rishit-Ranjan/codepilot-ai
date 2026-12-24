@@ -1108,39 +1108,43 @@ textarea:focus-visible,
 
 .cp-table-wrap {
   max-width: 100%;
-  margin: 8px 0;
+  margin: 10px 0;
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--vscode-editor-background, var(--surface));
 }
 
 .cp-markdown-table {
-  width: 100%;
-  min-width: 520px;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .cp-markdown-table th,
 .cp-markdown-table td {
-  padding: 7px 9px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  min-width: 108px;
+  max-width: 240px;
+  padding: 6px 9px;
+  border: 1px solid var(--vscode-editorIndentGuide-background, var(--border));
   text-align: left;
   vertical-align: top;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cp-markdown-table th {
-  background: var(--vscode-editor-inactiveSelectionBackground, var(--surface-elevated));
-  color: var(--fg);
+  background: var(--vscode-tab-activeBackground, var(--surface-elevated));
+  color: var(--vscode-tab-activeForeground, var(--fg));
   font-weight: 700;
+  white-space: nowrap;
 }
 
-.cp-markdown-table tr:last-child td { border-bottom: 0; }
-.cp-markdown-table th:last-child,
-.cp-markdown-table td:last-child { border-right: 0; }
+.cp-markdown-table tbody tr:nth-child(even) td {
+  background: var(--vscode-list-inactiveSelectionBackground, rgba(127, 127, 127, 0.06));
+}
 .cp-token-comment { color: var(--vscode-editorCodeLens-foreground, #6a9955); }
 .cp-token-string { color: var(--vscode-debugTokenExpression-string, #ce9178); }
 .cp-token-keyword { color: var(--vscode-debugTokenExpression-name, #569cd6); }

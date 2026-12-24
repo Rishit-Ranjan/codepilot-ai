@@ -1735,7 +1735,7 @@ textarea:focus-visible,
     flex-wrap: nowrap;
   }
   #btn-send-active-file { display: none; }
-  #btn-send { margin-left: auto; flex-shrink: 0; }
+  #btn-send { margin-left: 0; flex-shrink: 0; }
   #menu-model-picker {
     width: min(300px, calc(100vw - 16px));
     min-width: 0;

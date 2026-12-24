@@ -230,6 +230,20 @@ class BuiltInToolsRunner {
     return TOOL_SCHEMAS.filter((s) => allowed.has(s.function.name));
   }
 
+  getReadOnlySchemas() {
+    const readOnly = new Set([
+      'read_file',
+      'file_glob_search',
+      'grep_search',
+      'ls',
+      'view_diff',
+      'read_currently_open_file',
+      'view_problems',
+      'codebase_search'
+    ]);
+    return this.getEnabledSchemas().filter((schema) => readOnly.has(schema.function.name));
+  }
+
   getPermission(toolName) {
     const profile = this._config.getActiveProfile();
     if (!profile.toolsEnabled) return 'excluded';

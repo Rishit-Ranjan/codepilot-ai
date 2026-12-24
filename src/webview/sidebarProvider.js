@@ -1279,11 +1279,15 @@ class SidebarProvider {
     ];
     if (mode === 'plan') {
       systemParts.push(
-        'In PLAN mode, produce a clear step-by-step architectural and implementation plan before making changes. Do not modify files.'
+        'In PLAN mode, produce a clear step-by-step architectural and implementation plan before making changes. You may use read-only workspace tools to inspect files, search the codebase, and verify assumptions. Do not modify files.'
       );
     } else if (mode === 'agent') {
       systemParts.push(
         'In AGENT mode, you can call the provided workspace tools to inspect files, search @codebase, check diagnostics, and make targeted edits.'
+      );
+    } else {
+      systemParts.push(
+        'In CHAT mode, you may use read-only workspace tools to search the codebase, list files, read relevant file ranges, and inspect diagnostics when the request depends on the workspace. Do not modify files in CHAT mode.'
       );
     }
     if (activeRules.length > 0) {
@@ -1358,13 +1362,13 @@ class SidebarProvider {
 
     const tools = mode === 'agent'
       ? [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])]
-      : [];
+      : this._tools.getReadOnlySchemas();
     let accumulatedText = '';
     let outputLimitWarning = '';
 
     try {
       let iterations = 0;
-      const maxAgentSteps = mode === 'agent' ? 6 : 1;
+      const maxAgentSteps = mode === 'agent' ? 6 : 3;
 
       while (iterations < maxAgentSteps) {
         if (abortController.signal.aborted) {

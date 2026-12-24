@@ -1758,8 +1758,11 @@
 
   function isMarkdownTable(lines, index) {
     if (index + 1 >= lines.length || !lines[index].includes('|')) return false;
-    const divider = String(lines[index + 1] || '').trim();
-    return /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(divider);
+    const divider = splitTableRow(lines[index + 1]);
+    return divider.length > 1 && divider.every((cell) => {
+      const normalized = cell.trim();
+      return normalized.length >= 2 && /^:?-+:?$/.test(normalized);
+    });
   }
 
   function bindCodeButtons(container) {

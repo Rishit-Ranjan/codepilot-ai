@@ -25,7 +25,6 @@
   "icon": "media/codepilot-ai-icon.png",
   "activationEvents": [
     "onStartupFinished"
-    
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -119,6 +118,7 @@
   "scripts": {
     "test": "node test/runTests.js",
     "compile": "esbuild src/extension.js --bundle --platform=node --format=esm --target=node18 --external:vscode --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=dist/extension.js",
+    "dev": "npm run compile -- --watch",
     "vscode:prepublish": "npm run compile"
   },
   "devDependencies": {

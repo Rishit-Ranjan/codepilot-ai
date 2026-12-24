@@ -172,14 +172,20 @@ class CliManager {
     if (!cwd) return Promise.reject(new Error('Open a workspace folder before starting a CLI session.'));
     if (typeof prompt !== 'string' || !prompt.trim()) return Promise.reject(new Error('Enter a prompt first.'));
 
-    const { command, args } = buildCliInvocation(cliId, sessionId, permissionMode, workspaceTrusted);
+    const invocation = buildCliInvocation(cliId, sessionId, permissionMode, workspaceTrusted);
+    // Windows exposes npm-installed CLIs as .cmd shims. Spawn the shim
+    // directly instead of using shell:true, which is deprecated when args are
+    // supplied and can concatenate unescaped values into a shell command.
+    const command = process.platform === 'win32' && !/\.(?:cmd|exe)$/i.test(invocation.command)
+      ? `${invocation.command}.cmd`
+      : invocation.command;
+    const args = invocation.args;
     return new Promise((resolve, reject) => {
       let child;
       try {
         child = spawn(command, args, {
           cwd,
-          // Windows CLI installs commonly expose .cmd shims; prompts are sent over stdin, not shell arguments.
-          shell: process.platform === 'win32',
+          shell: false,
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe']
         });

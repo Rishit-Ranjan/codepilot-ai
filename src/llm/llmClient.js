@@ -222,45 +222,50 @@ class LLMClient {
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    const cancelStream = () => { reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancelStream, { once: true });
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
+    try {
+      while (true) {
+        if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data:')) continue;
-        const data = trimmed.slice(5).trim();
-        if (data === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(data);
-          const delta = parsed.choices?.[0]?.delta;
-          if (!delta) continue;
-          if (typeof delta.content === 'string' && delta.content.length > 0) {
-            fullContent += delta.content;
-            if (onToken) onToken(delta.content);
-          }
-          if (Array.isArray(delta.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              const existing = toolCallAcc.get(idx) || {
-                id: tc.id || `call_${idx}`,
-                name: '',
-                arguments: ''
-              };
-              if (tc.id) existing.id = tc.id;
-              if (tc.function?.name) existing.name += tc.function.name;
-              if (tc.function?.arguments) existing.arguments += tc.function.arguments;
-              toolCallAcc.set(idx, existing);
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.startsWith('data:')) continue;
+          const data = trimmed.slice(5).trim();
+          if (data === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(data);
+            const delta = parsed.choices?.[0]?.delta;
+            if (!delta) continue;
+            if (typeof delta.content === 'string' && delta.content.length > 0) {
+              fullContent += delta.content;
+              if (onToken) onToken(delta.content);
             }
-          }
-        } catch (_) {
-          // Ignore malformed SSE keepalive chunks
+            if (Array.isArray(delta.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const idx = tc.index ?? 0;
+                const existing = toolCallAcc.get(idx) || { id: tc.id || `call_${idx}`, name: '', arguments: '' };
+                if (tc.id) existing.id = tc.id;
+                if (tc.function?.name) existing.name += tc.function.name;
+                if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                toolCallAcc.set(idx, existing);
+              }
+            }
+          } catch (_) { /* Ignore malformed SSE keepalive chunks */ }
         }
       }
+    } finally {
+      signal?.removeEventListener('abort', cancelStream);
+    }
+
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
     }
 
     const toolCalls = Array.from(toolCallAcc.values()).map((tc) => ({
@@ -318,6 +323,9 @@ class LLMClient {
           messages: normalizeOllamaMessages(messages),
           tools: tools.length > 0 ? tools : undefined,
           options,
+          // Avoid unloading a local model after every request. This greatly
+          // improves first-token latency for Ollama-backed chat models.
+          keep_alive: '10m',
           stream: Boolean(stream)
         }),
         signal
@@ -347,6 +355,8 @@ class LLMClient {
     let toolCalls = [];
     let doneReason;
     let buffer = '';
+    const cancelStream = () => { reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancelStream, { once: true });
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     const consumeLine = (line) => {
@@ -369,16 +379,22 @@ class LLMClient {
       }
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) consumeLine(line);
+    try {
+      while (true) {
+        if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) consumeLine(line);
+      }
+      if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeLine(buffer);
+    } finally {
+      signal?.removeEventListener('abort', cancelStream);
     }
-    buffer += decoder.decode();
-    if (buffer.trim()) consumeLine(buffer);
 
     return { content: fullContent, toolCalls, doneReason };
   }
@@ -488,6 +504,8 @@ class LLMClient {
     let currentTool = null;
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
+    const cancelStream = () => { reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', cancelStream, { once: true });
     let buffer = '';
     const consumeLine = (line) => {
       const trimmed = line.trim();
@@ -521,17 +539,22 @@ class LLMClient {
       }
     };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-
-      for (const line of lines) consumeLine(line);
+    try {
+      while (true) {
+        if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) consumeLine(line);
+      }
+      if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
+      buffer += decoder.decode();
+      if (buffer.trim()) consumeLine(buffer);
+    } finally {
+      signal?.removeEventListener('abort', cancelStream);
     }
-    buffer += decoder.decode();
-    if (buffer.trim()) consumeLine(buffer);
 
     return { content: fullContent, toolCalls };
   }
@@ -638,7 +661,9 @@ class LLMClient {
       throw new Error(`Gemini request failed (${res.status}): ${errText.slice(0, 300)}`);
     }
 
+    if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
     const json = await res.json();
+    if (signal?.aborted) throw Object.assign(new Error('Generation stopped.'), { name: 'AbortError' });
     const parts = json.candidates?.[0]?.content?.parts || [];
     let content = '';
     const toolCalls = [];

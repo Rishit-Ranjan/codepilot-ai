@@ -194,6 +194,12 @@ class SidebarProvider {
 
   async _handleMessage(msg) {
     try {
+      // Stop must be handled immediately. Waiting for index loading here can
+      // otherwise make the Stop button appear broken while a turn is active.
+      if (msg.type === 'stopGeneration') {
+        this._abortController?.abort();
+        return;
+      }
       if (msg.type !== 'ready') await this._indexerReady;
 
       switch (msg.type) {
@@ -218,12 +224,6 @@ class SidebarProvider {
 
         case 'editAndResend':
           await this._editAndResendMessage(msg);
-          break;
-
-        case 'stopGeneration':
-          if (this._abortController) {
-            this._abortController.abort();
-          }
           break;
 
         case 'cliSendMessage':
@@ -1305,9 +1305,16 @@ class SidebarProvider {
     }
 
     const llmMessages = [{ role: 'system', content: systemParts.join('\n\n') }];
-    for (const m of session.messages.slice(-16)) {
+    // Local models pay the prompt-processing cost on every request. Keep the
+    // recent conversational context useful without repeatedly sending a large
+    // transcript back to a small model.
+    for (const m of session.messages.slice(-8)) {
       if (m.role === 'user' || m.role === 'assistant') {
-        llmMessages.push({ role: m.role, content: m.content });
+        const content = String(m.content || '');
+        llmMessages.push({
+          role: m.role,
+          content: content.length > 6000 ? `${content.slice(0, 6000)}\n[older content truncated]` : content
+        });
       }
     }
     if (contextBlocks.length > 0) {

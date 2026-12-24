@@ -1587,6 +1587,9 @@
   });
   btnCancelEdit.addEventListener('click', () => cancelMessageEdit());
   btnSend.addEventListener('click', () => sendCurrentMessage(false));
+  document.getElementById('btn-send-active-file').addEventListener('click', () => {
+    addAttachment({ provider: 'current_file', label: 'Current File' });
+  });
   document.getElementById('btn-attachment-picker').addEventListener('click', (event) => {
     event.stopPropagation();
     const menu = document.getElementById('menu-attachment-picker');
@@ -2119,11 +2122,9 @@
       profile.models.find((m) => m.roles.includes('chat')) ||
       profile.models[0];
     const activeSlug = activeChatModel?.model || '';
-    document.getElementById('label-model').textContent = activeChatModel
-      ? (activeSlug && activeChatModel.title.toLowerCase() !== activeSlug.toLowerCase()
-          ? `${activeChatModel.title} · ${activeSlug}`
-          : (activeSlug || activeChatModel.title))
-      : 'Select Model';
+    // Keep the composer compact and show the friendly model name. The full
+    // provider/model identifier remains available in the model picker.
+    document.getElementById('label-model').textContent = activeChatModel?.title || activeSlug || 'Select Model';
 
     // Model picker list (grouped by provider sections)
     renderModelPickerList();

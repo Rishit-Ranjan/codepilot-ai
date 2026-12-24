@@ -408,16 +408,20 @@ textarea:focus-visible,
 }
 
 #btn-model-picker {
-  max-width: min(280px, 42vw);
-  min-width: 190px;
+  max-width: none;
+  min-width: 0;
   text-align: left;
+  padding-inline: 4px;
+  background: transparent;
+  border-color: transparent;
 }
 
 #btn-model-picker #label-model {
   display: inline-block;
-  max-width: calc(100% - 16px);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
   vertical-align: middle;
 }
 
@@ -696,7 +700,7 @@ textarea:focus-visible,
   gap: 6px;
   padding: 6px 7px;
   border-top: 1px solid transparent;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .cp-composer-left, .cp-composer-right {
@@ -708,7 +712,8 @@ textarea:focus-visible,
 }
 
 .cp-composer-left {
-  flex: 1 1 320px;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
 }
 
 .cp-composer-right {
@@ -716,6 +721,8 @@ textarea:focus-visible,
   justify-content: flex-end;
   margin-left: auto;
 }
+
+/* The top navigation owns the Skills entry; keep the lower row focused on actions. */
 
 .cp-selection-group,
 .cp-attachment-group {
@@ -1698,6 +1705,55 @@ textarea:focus-visible,
 
 /* Keep the composer actions inside the sidebar on narrow VS Code panels. */
 @media (max-width: 620px) {
+  .cp-composer-bottom { flex-wrap: wrap; }
+  .cp-composer-left,
+  .cp-composer-right {
+    width: 100%;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .cp-composer-left {
+    overflow: visible;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .cp-composer-left .cp-dropdown-wrap {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  #btn-mode-picker,
+  #btn-model-picker,
+  #btn-skills-picker {
+    max-width: 100%;
+  }
+  .cp-composer-right {
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+  }
+  #btn-send-active-file { display: none; }
+  #btn-send { margin-left: auto; flex-shrink: 0; }
+  #menu-model-picker {
+    width: min(300px, calc(100vw - 16px));
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+  }
+  #btn-model-picker {
+    min-width: 120px;
+    max-width: none;
+  }
+  .cp-composer-right { display: flex; }
+  #btn-send {
+    width: 34px;
+    min-width: 34px;
+    height: 32px;
+    padding: 0;
+    font-size: 0;
+  }
+  #btn-send::after {
+    content: '↵';
+    font-size: 16px;
+    line-height: 1;
+  }
   .cp-composer-bottom {
     align-items: flex-start;
   }
@@ -1727,6 +1783,31 @@ textarea:focus-visible,
   .cp-composer-right .cp-ghost-btn,
   .cp-composer-right .cp-icon-btn {
     flex-shrink: 0;
+  }
+}
+
+@media (max-width: 360px) {
+  #btn-mode-picker,
+  #btn-model-picker {
+    min-width: 0;
+  }
+
+  #btn-mode-picker {
+    width: 42px;
+    padding-inline: 8px;
+  }
+
+  #btn-mode-picker #label-mode {
+    font-size: 0;
+  }
+
+  #btn-mode-picker #label-mode::before {
+    content: '▱';
+    font-size: 14px;
+  }
+
+  #btn-model-picker {
+    max-width: 150px;
   }
 }
 

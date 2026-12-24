@@ -1091,6 +1091,56 @@ textarea:focus-visible,
 }
 
 .cp-code-block code { color: var(--vscode-editor-foreground, var(--fg)); }
+
+.cp-shell-block {
+  border-color: var(--vscode-terminal-ansiBlue, var(--accent));
+  background: var(--vscode-terminal-background, var(--vscode-editor-background, var(--surface)));
+}
+
+.cp-shell-block .cp-code-header {
+  color: var(--vscode-terminal-foreground, var(--fg-muted));
+  background: var(--vscode-terminal-background, var(--surface-elevated));
+}
+
+.cp-shell-block pre {
+  color: var(--vscode-terminal-foreground, var(--fg));
+}
+
+.cp-table-wrap {
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.cp-markdown-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.cp-markdown-table th,
+.cp-markdown-table td {
+  padding: 7px 9px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.cp-markdown-table th {
+  background: var(--vscode-editor-inactiveSelectionBackground, var(--surface-elevated));
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.cp-markdown-table tr:last-child td { border-bottom: 0; }
+.cp-markdown-table th:last-child,
+.cp-markdown-table td:last-child { border-right: 0; }
 .cp-token-comment { color: var(--vscode-editorCodeLens-foreground, #6a9955); }
 .cp-token-string { color: var(--vscode-debugTokenExpression-string, #ce9178); }
 .cp-token-keyword { color: var(--vscode-debugTokenExpression-name, #569cd6); }

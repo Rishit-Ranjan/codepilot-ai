@@ -1697,12 +1697,14 @@
         parts.push(formatInlineText(text.slice(lastIndex, match.index)));
       }
       const lang = escapeHtml(match[1] || 'code');
+      const rawLanguage = String(match[1] || '').toLowerCase();
+      const isShell = ['bash', 'sh', 'shell', 'zsh', 'fish', 'powershell', 'ps1', 'pwsh', 'cmd', 'bat'].includes(rawLanguage);
       const rawCode = match[2];
       const encoded = encodeURIComponent(rawCode);
       parts.push(`
-        <div class="cp-code-block" data-block-idx="${blockIdx++}">
+        <div class="cp-code-block${isShell ? ' cp-shell-block' : ''}" data-block-idx="${blockIdx++}">
           <div class="cp-code-header">
-            <span>${lang}</span>
+            <span>${isShell ? '⌘ ' : ''}${lang}</span>
             <div class="cp-code-actions">
               <button class="cp-mini-btn" data-copy-code="${encoded}">Copy</button>
               <button class="cp-mini-btn" data-edit-code="${encoded}">Edit</button>
@@ -1726,17 +1728,56 @@
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
 
-    return String(str || '')
-      .split('\n')
-      .map((line, index, lines) => {
+    const lines = String(str || '').split('\n');
+    const output = [];
+    for (let index = 0; index < lines.length;) {
+      if (isMarkdownTable(lines, index)) {
+        const header = splitTableRow(lines[index]);
+        const rows = [];
+        index += 2;
+        while (index < lines.length && lines[index].trim().startsWith('|')) {
+          rows.push(splitTableRow(lines[index]));
+          index += 1;
+        }
+        output.push(`<div class="cp-table-wrap"><table class="cp-markdown-table"><thead><tr>${header.map((cell) => `<th>${formatLine(cell.trim())}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${header.map((_, cellIndex) => `<td>${formatLine((row[cellIndex] || '').trim())}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+        continue;
+      }
+      const line = lines[index];
+      const heading = line.match(/^(#{1,6})\s+(.+)$/);
+      if (heading) {
+        const level = heading[1].length;
+        output.push(`<div class="cp-heading cp-heading-${level}">${formatLine(heading[2])}</div>`);
+      } else {
+        output.push(formatLine(line) + (index < lines.length - 1 ? '<br/>' : ''));
+      }
+      index += 1;
+    }
+    return output.join('');
+  }
+
+  function splitTableRow(line) {
+    return String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+  }
+
+  function isMarkdownTable(lines, index) {
+    if (index + 1 >= lines.length || !lines[index].includes('|')) return false;
+    const divider = splitTableRow(lines[index + 1]);
+    return divider.length > 0 && divider.every((cell) => /^\s*:?-{3,}:?\s*$/.test(cell));
+  }
+
+  /*
+   * Keep this fallback renderer deliberately small: it supports the table
+   * syntax produced by coding models without adding a runtime dependency.
+   */
+  function formatInlineTextLegacy(str) {
+    return String(str || '').split('\n').map((line, index, lines) => {
         const heading = line.match(/^(#{1,6})\s+(.+)$/);
         if (heading) {
           const level = heading[1].length;
           return `<div class="cp-heading cp-heading-${level}">${formatLine(heading[2])}</div>`;
         }
         return formatLine(line) + (index < lines.length - 1 ? '<br/>' : '');
-      })
-      .join('');
+      }).join('');
   }
 
   function bindCodeButtons(container) {

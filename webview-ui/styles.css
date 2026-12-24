@@ -1733,6 +1733,8 @@ textarea:focus-visible,
   .cp-composer-right {
     justify-content: flex-start;
     flex-wrap: nowrap;
+    margin-left: auto;
+    gap: 3px;
   }
   #btn-send-active-file { display: none; }
   #btn-send { margin-left: 0; flex-shrink: 0; }
@@ -1740,6 +1742,21 @@ textarea:focus-visible,
     width: min(300px, calc(100vw - 16px));
     min-width: 0;
     max-width: calc(100vw - 16px);
+  }
+  #menu-skills-picker {
+    position: fixed;
+    left: 8px;
+    right: auto;
+    bottom: 62px;
+    top: auto;
+    width: calc(100vw - 16px);
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+    overflow-x: hidden;
+  }
+  #menu-skills-picker .cp-menu-item {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   #btn-model-picker {
     min-width: 120px;

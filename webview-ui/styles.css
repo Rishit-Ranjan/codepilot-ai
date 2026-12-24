@@ -1717,6 +1717,14 @@ textarea:focus-visible,
     flex: 0 1 auto;
     min-width: 0;
   }
+  .cp-composer-left .cp-dropdown-wrap:nth-child(2) {
+    flex: 1 1 120px;
+    min-width: 80px;
+  }
+  .cp-composer-left .cp-dropdown-wrap:nth-child(2) #btn-model-picker {
+    width: 100%;
+    min-width: 0;
+  }
   #btn-mode-picker,
   #btn-model-picker,
   #btn-skills-picker {
@@ -1736,7 +1744,18 @@ textarea:focus-visible,
   #btn-model-picker {
     min-width: 120px;
     max-width: none;
+    flex: 1 1 auto;
+    overflow: hidden;
   }
+  #btn-model-picker #label-model { overflow: hidden; text-overflow: ellipsis; }
+  #btn-skills-picker {
+    width: 38px;
+    min-width: 38px;
+    padding-inline: 7px;
+    overflow: hidden;
+    font-size: 0;
+  }
+  #btn-skills-picker:first-letter { font-size: 14px; }
   .cp-composer-right { display: flex; }
   #btn-send {
     width: 34px;
@@ -1805,6 +1824,7 @@ textarea:focus-visible,
   #btn-model-picker {
     max-width: 150px;
   }
+
 }
 
 @media (max-width: 280px) {

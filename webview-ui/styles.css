@@ -1085,7 +1085,8 @@ textarea:focus-visible,
 .cp-code-block pre {
   margin: 0;
   padding: 8px;
-  max-height: 260px;
+  /* About 15 lines at the current 12px / 1.45 line height. */
+  max-height: 300px;
   overflow: auto;
   white-space: pre;
   overflow-wrap: anywhere;

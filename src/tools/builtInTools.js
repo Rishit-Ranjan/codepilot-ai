@@ -20,11 +20,13 @@ const TOOL_SCHEMAS = [
     type: 'function',
     function: {
       name: 'read_file',
-      description: 'Read the contents of an existing file in the workspace.',
+      description: 'Read an existing workspace file. Prefer startLine/endLine for large files and read only the relevant range.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Workspace-relative path to the file' }
+          ,startLine: { type: 'integer', minimum: 1, description: 'Optional 1-based first line to read' }
+          ,endLine: { type: 'integer', minimum: 1, description: 'Optional inclusive last line to read' }
         },
         required: ['path']
       }
@@ -295,7 +297,12 @@ class BuiltInToolsRunner {
       case 'read_file': {
         const { fullPath } = await this._resolveSafePath(args.path);
         const content = await fs.promises.readFile(fullPath, 'utf8');
-        return content.slice(0, 16000);
+        const lines = content.split(/\r?\n/);
+        const start = Math.max(1, Number(args.startLine) || 1);
+        const requestedEnd = Number(args.endLine) || Math.min(lines.length, start + 199);
+        const end = Math.min(lines.length, Math.max(start, requestedEnd));
+        const selected = lines.slice(start - 1, end).join('\n');
+        return `File: ${args.path} (lines ${start}-${end} of ${lines.length})\n${selected.slice(0, 16000)}`;
       }
 
       case 'create_new_file': {
@@ -425,9 +432,13 @@ class BuiltInToolsRunner {
       }
 
       case 'codebase_search': {
-        const hits = this._indexer.searchCodebase(String(args.query || ''), 8);
-        return hits.length > 0
-          ? hits.map((h) => `${h.filePath}:${h.startLine}-${h.endLine}\n${h.text}`).join('\n---\n')
+        const hits = await this._indexer.searchCodebaseAdaptive(String(args.query || ''), {
+          topK: 10,
+          embedModel: this._config.getModelForRole('embed')
+        });
+        const expanded = this._indexer.expandCodebaseHits(hits, 12);
+        return expanded.length > 0
+          ? expanded.map((h) => `${h.filePath}:${h.startLine}-${h.endLine}\n${h.text.slice(0, 1200)}`).join('\n---\n')
           : 'No matching indexed code chunks found.';
       }
 

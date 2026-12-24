@@ -1959,7 +1959,8 @@
   };
 
   /**
-   * For each cloud provider in chatModels that has an API key stored,
+   * For each configured provider, fire a background catalog request so the
+   * picker can stay in sync with models currently available at the endpoint.
    * fire a background listPickerModels request if the cache is missing or stale.
    * Responses come back as 'pickerModelsListed' and trigger renderTopControls().
    */
@@ -1994,7 +1995,8 @@
       const liveModels = liveEntry?.models; // null = in-flight, array = done
 
       // Trigger background fetch for cloud providers that have an API key stored
-      if (m.hasApiKey && ['gemini', 'openai', 'anthropic', 'openrouter'].includes(provKey)) {
+      if ((m.hasApiKey || ['ollama', 'lmstudio'].includes(provKey)) &&
+        ['gemini', 'openai', 'anthropic', 'openrouter', 'ollama', 'lmstudio', 'huggingface', 'custom'].includes(provKey)) {
         fetchPickerModels(provKey);
       }
 
@@ -2012,8 +2014,10 @@
             modelSlug: slug,
             title: liveLabel,
             subtitle: liveEntry?.models === null ? `${m.title || provKey} · loading…` : (m.title || provKey),
-            isActive: m.id === appState?.config?.profile?.roles?.chat && m.model === slug,
-            needsKey: Boolean(m.requiresApiKey && !m.hasApiKey)
+            isActive: m.id === appState?.config?.profile?.roles?.chat &&
+              (m.model === slug || (!m.model && slug === slugList[0])),
+            needsKey: Boolean(m.requiresApiKey && !m.hasApiKey),
+            autodetected: Array.isArray(liveModels) && liveModels.length > 0
           });
         }
       } else {
@@ -2028,7 +2032,8 @@
           title: displayTitle,
           subtitle: m.requiresApiKey && !m.hasApiKey ? 'Key needed' : provKey,
           isActive: m.id === appState?.config?.profile?.roles?.chat,
-          needsKey: Boolean(m.requiresApiKey && !m.hasApiKey)
+          needsKey: Boolean(m.requiresApiKey && !m.hasApiKey),
+          autodetected: Array.isArray(liveModels) && liveModels.length > 0
         });
       }
     }
@@ -2069,7 +2074,7 @@
             data-pick-slug="${escapeHtml(item.modelSlug)}"
           >
             <span class="cp-model-item-name">${escapeHtml(item.title)}</span>
-            <span class="cp-muted cp-model-item-meta">${escapeHtml(item.subtitle)}</span>
+            <span class="cp-muted cp-model-item-meta">${escapeHtml(item.subtitle)}${item.autodetected ? ' (autodetected)' : ''}</span>
           </button>
         `
           )
@@ -3062,7 +3067,10 @@
   });
 
   modelCatalogSelect.addEventListener('change', () => {
-    if (modelCatalogSelect.value) {
+    if (modelCatalogSelect.value === '__autodetect__') {
+      document.getElementById('field-model-slug').value = '';
+      modelCatalogStatus.textContent = 'Autodetect enabled. The model picker will show models currently available from this provider.';
+    } else if (modelCatalogSelect.value) {
       document.getElementById('field-model-slug').value = modelCatalogSelect.value;
     }
   });
@@ -3456,7 +3464,7 @@
         }
 
         const models = Array.isArray(msg.models) ? msg.models : [];
-        modelCatalogSelect.innerHTML = '<option value="">Choose a model from the loaded catalog...</option>' +
+        modelCatalogSelect.innerHTML = '<option value="__autodetect__">Autodetect</option><option value="">Choose a model from the loaded catalog...</option>' +
           models
             .map((model) => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.label || model.id)}</option>`)
             .join('');

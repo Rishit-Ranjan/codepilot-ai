@@ -317,6 +317,35 @@ class CodebaseIndexer {
       .slice(0, topK);
   }
 
+  async searchCodebaseAdaptive(query, options = {}) {
+    let queryEmbedding = null;
+    if (options.embedModel && this._llmClient) {
+      try {
+        const vectors = await this._llmClient.embedTexts(options.embedModel, [String(query || '')]);
+        queryEmbedding = Array.isArray(vectors?.[0]) ? vectors[0] : null;
+      } catch (_) { /* BM25 fallback */ }
+    }
+    return this.searchCodebase(query, Math.max(1, options.topK || 12), queryEmbedding);
+  }
+
+  expandCodebaseHits(hits, maxHits = 24) {
+    const result = new Map();
+    const add = (chunk, score) => {
+      const key = `${chunk.filePath}:${chunk.startLine}:${chunk.endLine}`;
+      if (!result.has(key) || result.get(key).score < score) result.set(key, { ...chunk, score });
+    };
+    for (const hit of hits || []) {
+      add(hit, hit.score || 0);
+      const terms = new Set([...(hit.symbols || []), ...extractDependencies(hit.text)]);
+      for (const chunk of this._chunks) {
+        const nearby = chunk.filePath === hit.filePath && Math.abs(chunk.startLine - hit.startLine) <= 100;
+        const related = [...(chunk.symbols || []), ...extractDependencies(chunk.text)].some((term) => terms.has(term));
+        if (nearby || related) add(chunk, (hit.score || 0) * (nearby ? 0.85 : 0.7));
+      }
+    }
+    return [...result.values()].sort((a, b) => b.score - a.score).slice(0, maxHits);
+  }
+
   isIndexedFor(workspaceRoot) {
     return Boolean(
       workspaceRoot &&
@@ -499,6 +528,16 @@ function extractSymbols(text) {
   return Array.from(symbols);
 }
 
+function extractDependencies(text) {
+  const found = new Set();
+  const patterns = [/\b(?:import|export)\s+(?:[^'";]+?\s+from\s+)?['"]([^'"]+)['"]/g, /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g, /\b(?:extends|implements|new)\s+([A-Z_$][\w$]*)/g, /\b([A-Za-z_$][\w$]*)\s*\(/g];
+  for (const re of patterns) {
+    let match;
+    while ((match = re.exec(String(text || ''))) !== null) found.add(match[1]);
+  }
+  return [...found];
+}
+
 function cosineSimilarity(a, b) {
   if (!a || !b || a.length !== b.length) return 0;
   let dot = 0;
@@ -513,5 +552,5 @@ function cosineSimilarity(a, b) {
   return denom === 0 ? 0 : dot / denom;
 }
 
-export { CodebaseIndexer, tokenize, extractSymbols };
-export default { CodebaseIndexer, tokenize, extractSymbols };
+export { CodebaseIndexer, tokenize, extractSymbols, extractDependencies };
+export default { CodebaseIndexer, tokenize, extractSymbols, extractDependencies };

@@ -275,7 +275,10 @@ class ContextProviderService {
           } else if (!this._indexer.isIndexedFor(workspaceRoot)) {
             unavailableReason = 'The workspace codebase is still being indexed. Try your request again shortly.';
           } else {
-            hits = this._indexer.searchCodebase(userQuery, 12);
+            hits = await this._indexer.searchCodebaseAdaptive(userQuery, {
+              topK: profile.indexing.retrievalTopK || 12,
+              embedModel: this._config.getModelForRole('embed')
+            });
           }
           const rerankModel = this._config.getModelForRole('rerank');
           if (!unavailableReason && rerankModel && this._llm && hits.length > 1) {
@@ -295,10 +298,23 @@ class ContextProviderService {
           } else {
             hits = hits.slice(0, 8);
           }
+          hits = this._indexer.expandCodebaseHits(hits, profile.indexing.retrievalExpansionLimit || 24);
+          const budget = Math.max(256, profile.indexing.retrievalTokenBudget || 6000);
+          let used = 0;
+          const budgetedHits = [];
+          for (const hit of hits) {
+            const estimated = Math.ceil(String(hit.text || '').length / 4);
+            if (budgetedHits.length > 0 && used + estimated > budget) continue;
+            const remaining = Math.max(1, budget - used);
+            const text = estimated > remaining ? String(hit.text || '').slice(0, remaining * 4) : hit.text;
+            budgetedHits.push({ ...hit, text });
+            used += Math.ceil(text.length / 4);
+            if (used >= budget) break;
+          }
           blocks.push({
             title: '@codebase Search Results',
-            content: hits.length > 0
-              ? hits.map((h) => `### ${h.filePath}:${h.startLine}-${h.endLine}\n\`\`\`\n${h.text}\n\`\`\``).join('\n\n')
+            content: budgetedHits.length > 0
+              ? budgetedHits.map((h) => `### ${h.filePath}:${h.startLine}-${h.endLine}\n\`\`\`\n${h.text}\n\`\`\``).join('\n\n')
               : unavailableReason || 'No matching chunks found in @codebase index.'
           });
         } else if (att.provider === 'docs') {

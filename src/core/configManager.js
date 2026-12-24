@@ -189,6 +189,9 @@ function createDefaultConfigProfile(id = 'main', name = 'Main Config') {
       enabled: true,
       chunkSizeLines: 60,
       maxFileSizeKb: 512,
+      retrievalTopK: 12,
+      retrievalTokenBudget: 6000,
+      retrievalExpansionLimit: 24,
       docs: []
     },
     settings: {

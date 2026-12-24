@@ -407,6 +407,20 @@ textarea:focus-visible,
   border-color: var(--fg-muted);
 }
 
+#btn-model-picker {
+  max-width: min(280px, 42vw);
+  min-width: 190px;
+  text-align: left;
+}
+
+#btn-model-picker #label-model {
+  display: inline-block;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
 #label-mode,
 .cp-mode-option {
   display: inline-flex;
@@ -816,6 +830,32 @@ textarea:focus-visible,
 #menu-mode-picker, #menu-model-picker, #menu-skills-picker {
   top: auto;
   bottom: calc(100% + 5px);
+}
+
+#menu-model-picker {
+  width: min(360px, calc(100vw - 24px));
+  min-width: 300px;
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+#menu-model-picker .cp-menu-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(105px, 0.85fr);
+  align-items: center;
+  text-align: left;
+}
+
+.cp-model-item-name,
+.cp-model-item-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.cp-model-item-meta {
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .cp-context-popover {
@@ -1525,6 +1565,8 @@ textarea:focus-visible,
   .cp-composer-card { margin: 6px; }
   .cp-composer-top { flex-wrap: wrap; }
   .cp-composer-right { margin-left: auto; }
+  #btn-model-picker { min-width: 140px; max-width: 58vw; }
+  #menu-model-picker { min-width: 0; width: calc(100vw - 24px); }
   .cp-shortcut-grid { grid-template-columns: 1fr; }
   .cp-sidebar:not(.collapsed) { width: var(--sidebar-width, 142px); }
   .cp-nav-item { font-size: 13px; }

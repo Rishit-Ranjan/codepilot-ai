@@ -2001,8 +2001,8 @@
             data-pick-model="${escapeHtml(item.id)}"
             data-pick-slug="${escapeHtml(item.modelSlug)}"
           >
-            <span>${escapeHtml(item.title)}</span>
-            <span class="cp-muted">${escapeHtml(item.subtitle)}</span>
+            <span class="cp-model-item-name">${escapeHtml(item.title)}</span>
+            <span class="cp-muted cp-model-item-meta">${escapeHtml(item.subtitle)}</span>
           </button>
         `
           )

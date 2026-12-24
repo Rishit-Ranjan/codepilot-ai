@@ -1587,9 +1587,6 @@
   });
   btnCancelEdit.addEventListener('click', () => cancelMessageEdit());
   btnSend.addEventListener('click', () => sendCurrentMessage(false));
-  document.getElementById('btn-send-active-file').addEventListener('click', () => {
-    addAttachment({ provider: 'current_file', label: 'Current File' });
-  });
   document.getElementById('btn-attachment-picker').addEventListener('click', (event) => {
     event.stopPropagation();
     const menu = document.getElementById('menu-attachment-picker');

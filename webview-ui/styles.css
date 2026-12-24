@@ -725,12 +725,18 @@ textarea:focus-visible,
   min-width: 0;
 }
 
-.cp-attachment-picker { position: relative; flex: 0 0 auto; }
+.cp-attachment-picker {
+  position: relative;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+}
 .cp-attachment-popover {
   position: absolute;
-  top: calc(100% + 6px) !important;
-  bottom: auto;
-  right: 0;
+  top: auto !important;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: auto;
   min-width: 0 !important;
   width: max-content !important;
   max-width: calc(100vw - 16px);

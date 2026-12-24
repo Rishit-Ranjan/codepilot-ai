@@ -1412,6 +1412,7 @@
       queueState: 'queued'
     });
     chatInput.value = '';
+    resizeChatInput();
     attachedContext = [];
     const imageAttachments = [
       ...attachedImages.map(({ name, mimeType, data }) => ({ name, mimeType, data })),
@@ -1582,6 +1583,7 @@
   });
 
   chatInput.addEventListener('input', () => {
+    resizeChatInput();
     const mention = getInlineMentionMatch(chatInput);
     if (mention) {
       openInlineMentionMenu(mention.query, mention.start);
@@ -1591,6 +1593,17 @@
       closeContextMenu();
     }
   });
+
+  function resizeChatInput() {
+    if (!chatInput) return;
+    chatInput.style.height = '0px';
+    const maxHeight = 168;
+    const nextHeight = Math.min(chatInput.scrollHeight, maxHeight);
+    chatInput.style.height = `${Math.max(42, nextHeight)}px`;
+    chatInput.classList.toggle('is-overflowing', chatInput.scrollHeight > maxHeight);
+  }
+
+  resizeChatInput();
 
   chatInput.addEventListener('keydown', (e) => {
     const inlineMenuOpen = !menuContext.classList.contains('hidden') && !activeSearchProvider;

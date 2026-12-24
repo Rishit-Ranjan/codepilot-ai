@@ -655,9 +655,10 @@ textarea:focus-visible,
 
 .cp-textarea {
   width: 100%;
-  min-height: 54px;
-  max-height: 180px;
-  resize: vertical;
+  min-height: 42px;
+  max-height: 168px;
+  resize: none;
+  overflow-y: hidden;
   background: transparent;
   border: none;
   color: var(--fg);
@@ -666,6 +667,10 @@ textarea:focus-visible,
   line-height: 1.55;
   outline: none;
   padding: 2px;
+}
+
+.cp-textarea.is-overflowing {
+  overflow-y: auto;
 }
 
 .cp-textarea::placeholder { color: var(--fg-muted); opacity: 0.82; }

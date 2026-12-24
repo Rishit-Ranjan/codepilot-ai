@@ -725,6 +725,37 @@ textarea:focus-visible,
   min-width: 0;
 }
 
+.cp-attachment-picker { position: relative; flex: 0 0 auto; }
+.cp-attachment-popover {
+  position: fixed;
+  top: auto !important;
+  right: auto;
+  min-width: 150px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  overflow: visible;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+}
+
+.cp-attachment-popover.hidden { display: none; }
+
+.cp-attachment-popover .cp-icon-btn {
+  flex: 0 0 30px;
+}
+
+@media (max-width: 360px) {
+  .cp-attachment-popover {
+    min-width: 0;
+    width: min(144px, calc(100vw - 16px));
+    justify-content: space-evenly;
+  }
+}
+
 .cp-selection-group {
   flex: 0 1 auto;
   flex-wrap: nowrap;
@@ -836,6 +867,25 @@ textarea:focus-visible,
   width: min(360px, calc(100vw - 24px));
   min-width: 300px;
   max-width: min(360px, calc(100vw - 24px));
+}
+
+#menu-skills-picker {
+  left: auto;
+  right: 0;
+  width: min(340px, calc(100vw - 24px));
+  min-width: min(280px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+}
+
+#menu-skills-picker .cp-menu-item {
+  align-items: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+
+#menu-skills-picker .cp-menu-item > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 #menu-model-picker .cp-menu-item {
@@ -1637,6 +1687,40 @@ textarea:focus-visible,
   .cp-cli-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .cp-cli-toolbar button { grid-column: 2; justify-self: end; }
   #field-penalty-options, #field-ollama-options { grid-column: auto; }
+}
+
+/* Keep the composer actions inside the sidebar on narrow VS Code panels. */
+@media (max-width: 620px) {
+  .cp-composer-bottom {
+    align-items: flex-start;
+  }
+
+  .cp-composer-left,
+  .cp-composer-right {
+    width: 100%;
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+
+  .cp-composer-left {
+    flex-wrap: wrap;
+  }
+
+  .cp-composer-right {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .cp-composer-right #btn-send,
+  .cp-composer-right #btn-stop {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .cp-composer-right .cp-ghost-btn,
+  .cp-composer-right .cp-icon-btn {
+    flex-shrink: 0;
+  }
 }
 
 @media (max-width: 280px) {

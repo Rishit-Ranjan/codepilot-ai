@@ -1590,6 +1590,20 @@
   document.getElementById('btn-send-active-file').addEventListener('click', () => {
     addAttachment({ provider: 'current_file', label: 'Current File' });
   });
+  document.getElementById('btn-attachment-picker').addEventListener('click', (event) => {
+    event.stopPropagation();
+    const menu = document.getElementById('menu-attachment-picker');
+    const open = menu.classList.toggle('hidden');
+    if (!open) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, rect.left)}px`;
+      menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
+    } else {
+      menu.style.left = '';
+      menu.style.bottom = '';
+    }
+    event.currentTarget.setAttribute('aria-expanded', String(!open));
+  });
   document.getElementById('btn-stop').addEventListener('click', (event) => {
     event.preventDefault();
     const stopButton = document.getElementById('btn-stop');

@@ -2127,9 +2127,15 @@
       profile.models.find((m) => m.roles.includes('chat')) ||
       profile.models[0];
     const activeSlug = activeChatModel?.model || '';
-    // Keep the composer compact and show the friendly model name. The full
-    // provider/model identifier remains available in the model picker.
-    document.getElementById('label-model').textContent = activeChatModel?.title || activeSlug || 'Select Model';
+    const liveModels = pickerModelsCache[activeChatModel?.provider]?.models;
+    const liveModel = Array.isArray(liveModels)
+      ? liveModels.find((model) => model.id === activeSlug) || (!activeSlug ? liveModels[0] : null)
+      : null;
+    // Autodetect stores the provider's model ID separately from the user's
+    // display title. Prefer the detected model label/ID so the top bar names
+    // the model that is actually in use.
+    document.getElementById('label-model').textContent =
+      liveModel?.label || liveModel?.id || activeSlug || activeChatModel?.title || 'Select Model';
 
     // Model picker list (grouped by provider sections)
     renderModelPickerList();

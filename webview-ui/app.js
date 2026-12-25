@@ -2134,8 +2134,16 @@
     // Autodetect stores the provider's model ID separately from the user's
     // display title. Prefer the detected model label/ID so the top bar names
     // the model that is actually in use.
-    document.getElementById('label-model').textContent =
-      liveModel?.label || liveModel?.id || activeSlug || activeChatModel?.title || 'Select Model';
+    const modelLabelEl = document.getElementById('label-model');
+    const modelPickerEl = document.getElementById('btn-model-picker');
+    const modelLabel = liveModel?.label || liveModel?.id || activeSlug || activeChatModel?.title || 'Select Model';
+    modelLabelEl.textContent = modelLabel;
+    modelPickerEl.title = 'Select Model (Ctrl+\')';
+    requestAnimationFrame(() => {
+      if (modelLabel !== 'Select Model' && modelLabelEl.scrollWidth > modelLabelEl.clientWidth) {
+        modelPickerEl.title = modelLabel;
+      }
+    });
 
     // Model picker list (grouped by provider sections)
     renderModelPickerList();

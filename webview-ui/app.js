@@ -2939,6 +2939,7 @@
     modelCatalogRequestId++;
     modelCatalogSelect.innerHTML = '';
     modelCatalogSelect.classList.add('hidden');
+    document.getElementById('field-model-slug').classList.remove('hidden');
     loadModelsButton.disabled = false;
     loadModelsButton.textContent = 'Load Models';
     invalidateModelIdTest();
@@ -3081,12 +3082,20 @@
   });
 
   modelCatalogSelect.addEventListener('change', () => {
+    const slugInput = document.getElementById('field-model-slug');
     if (modelCatalogSelect.value === '__autodetect__') {
-      document.getElementById('field-model-slug').value = '';
-      modelCatalogStatus.textContent = 'Autodetect enabled. The model picker will show models currently available from this provider.';
+      slugInput.value = '';
+      slugInput.classList.add('hidden');
+      modelCatalogStatus.textContent = 'Autodetect enabled. The model picker will show all models currently available from this provider.';
+    } else if (modelCatalogSelect.value === '__manual__') {
+      slugInput.classList.remove('hidden');
+      slugInput.focus();
+      modelCatalogStatus.textContent = 'Enter a specific model ID manually.';
     } else if (modelCatalogSelect.value) {
-      document.getElementById('field-model-slug').value = modelCatalogSelect.value;
+      slugInput.value = modelCatalogSelect.value;
+      slugInput.classList.add('hidden');
     }
+    invalidateModelIdTest();
   });
   document.getElementById('field-model-slug').addEventListener('input', () => {
     invalidateModelIdTest();
@@ -3478,25 +3487,41 @@
         }
 
         const models = Array.isArray(msg.models) ? msg.models : [];
-        modelCatalogSelect.innerHTML = '<option value="__autodetect__">Autodetect</option><option value="">Choose a model from the loaded catalog...</option>' +
+        modelCatalogSelect.innerHTML = '<option value="__autodetect__">Autodetect (all models)</option>' +
           models
             .map((model) => `<option value="${escapeHtml(model.id)}">${escapeHtml(model.label || model.id)}</option>`)
-            .join('');
+            .join('') +
+          '<option value="__manual__">Custom / Enter manually…</option>';
         const modelInput = document.getElementById('field-model-slug');
         if (models.length === 0) {
           modelCatalogSelect.classList.add('hidden');
+          modelInput.classList.remove('hidden');
           modelCatalogStatus.textContent = 'No models were returned. Enter a model ID manually.';
         } else {
           modelCatalogSelect.classList.remove('hidden');
-          if (msg.provider === 'anthropic' && !modelInput.value.trim()) {
+          const currentSlug = modelInput.value.trim();
+          const hasMatchingModel = models.some((m) => m.id === currentSlug);
+          if (msg.provider === 'anthropic' && !currentSlug) {
             modelInput.value = models[0].id;
             modelCatalogSelect.value = models[0].id;
+            modelInput.classList.add('hidden');
             modelCatalogStatus.textContent =
-              `Auto-selected newest active Claude model: ${models[0].label || models[0].id}. Choose another from the list or enter any model ID.`;
+              `Auto-selected newest active Claude model: ${models[0].label || models[0].id}.`;
+          } else if (!currentSlug) {
+            modelCatalogSelect.value = '__autodetect__';
+            modelInput.classList.add('hidden');
+            modelCatalogStatus.textContent =
+              `${models.length} model${models.length === 1 ? '' : 's'} loaded. Autodetect shows all available models, or choose a specific model.`;
+          } else if (hasMatchingModel) {
+            modelCatalogSelect.value = currentSlug;
+            modelInput.classList.add('hidden');
+            modelCatalogStatus.textContent =
+              `${models.length} model${models.length === 1 ? '' : 's'} loaded. Choose Autodetect to show all models, or pick a specific model.`;
           } else {
+            modelCatalogSelect.value = '__manual__';
+            modelInput.classList.remove('hidden');
             modelCatalogStatus.textContent =
-              `${models.length} model${models.length === 1 ? '' : 's'} loaded. Choose one from the list or enter any model ID. 
-              You can also just click "Save Model" below to load all the available models for the provider.`;
+              `${models.length} model${models.length === 1 ? '' : 's'} loaded. Using custom model ID.`;
           }
         }
         break;

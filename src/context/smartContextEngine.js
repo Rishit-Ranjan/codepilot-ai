@@ -202,6 +202,14 @@ export class SmartContextEngine {
    */
   constructor(indexer) {
     this._indexer = indexer;
+    this._cache = new Map(); // cacheKey -> { state, contextText, summary }
+    this._maxCacheEntries = 20;
+  }
+
+  _getCacheKey(query, workspaceRoot) {
+    const normalizedQuery = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const version = this._indexer?.getStatus?.()?.lastIndexedAt || 0;
+    return `${workspaceRoot || ''}::${version}::${normalizedQuery}`;
   }
 
   /**
@@ -242,6 +250,11 @@ export class SmartContextEngine {
 
     if (!this._indexer || !query || !query.trim()) {
       return { state, contextText: '', summary: this.getSummary(state) };
+    }
+
+    const cacheKey = this._getCacheKey(query, workspaceRoot);
+    if (!llmClient && this._cache.has(cacheKey)) {
+      return this._cache.get(cacheKey);
     }
 
     // Rank candidates using the existing BM25 + embedding adaptive search.
@@ -346,7 +359,7 @@ export class SmartContextEngine {
             state.relevantFindings.push({
               file: resolved,
               startLine: 1,
-              endLine: 120,
+              endLine: 45,
               symbols: [],
               score: (finding.score || 0) * 0.5,
               summary: `Imported by ${finding.file}`
@@ -360,11 +373,19 @@ export class SmartContextEngine {
     }
 
     const contextText = await this.buildFinalContext(state, workspaceRoot);
-    return {
+    const result = {
       state,
       contextText,
       summary: this.getSummary(state)
     };
+    if (!llmClient && contextText) {
+      if (this._cache.size >= this._maxCacheEntries) {
+        const oldestKey = this._cache.keys().next().value;
+        this._cache.delete(oldestKey);
+      }
+      this._cache.set(cacheKey, result);
+    }
+    return result;
   }
 
   /**
@@ -423,10 +444,14 @@ export class SmartContextEngine {
     if (!state.relevantFindings.length) return '';
 
     const sections = [];
+    const seenRanges = new Set();
     let usedTokens = 0;
     const budget = getAvailableSnippetBudget(state, 400);
 
     for (const finding of state.relevantFindings) {
+      const rangeKey = `${finding.file}:${finding.startLine || 1}-${finding.endLine || 1}`;
+      if (seenRanges.has(rangeKey)) continue;
+      seenRanges.add(rangeKey);
       let snippet = '';
       let intel = finding.intel || null;
       if (workspaceRoot) {

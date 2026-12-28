@@ -350,6 +350,7 @@ class SidebarProvider {
             await this._stopActiveChatTurn();
           }
           await this._sessions.deleteSession(msg.sessionId);
+          this._sessionSmartContext.delete(msg.sessionId);
           await this.pushFullState();
           break;
 

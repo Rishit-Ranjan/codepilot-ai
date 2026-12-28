@@ -2966,12 +2966,20 @@
     }
   }
 
-  function formatModelCatalogError(error) {
-    const status = String(error || '').match(/model list request failed \((\d{3})\)/i)?.[1];
+  function formatModelCatalogError(error, provider) {
+    const message = String(error || 'Unknown error').trim();
+    const status = message.match(/model list request failed \((\d{3})\)/i)?.[1];
     if (status === '404') {
       return "The provider's model catalog endpoint returned 404. This doesn't mean the model ID is invalid. Check the API Base URL, enter the ID manually, then use Test Model ID.";
     }
-    return `${error} You can still enter a model ID manually.`;
+    if (/fetch failed|econnrefused|network|failed to fetch/i.test(message)) {
+      if (provider === 'lmstudio' || provider === 'ollama') {
+        return `Could not reach the local ${provider === 'lmstudio' ? 'LM Studio' : 'Ollama'} server. Make sure it is running and check the API Base URL. You can still enter a model ID manually.`;
+      }
+      return 'Could not reach the provider API. Check your internet connection and API Base URL. You can still enter a model ID manually.';
+    }
+    const punctuated = /[.!?]$/.test(message) ? message : `${message}.`;
+    return `${punctuated} You can still enter a model ID manually.`;
   }
 
   function updateModelIdPlaceholder(provider) {
@@ -3482,7 +3490,7 @@
         loadModelsButton.disabled = false;
         loadModelsButton.textContent = 'Load Models';
         if (msg.error) {
-          modelCatalogStatus.textContent = formatModelCatalogError(msg.error);
+          modelCatalogStatus.textContent = formatModelCatalogError(msg.error, msg.provider);
           break;
         }
 

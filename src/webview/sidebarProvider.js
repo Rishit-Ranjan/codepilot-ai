@@ -1266,9 +1266,11 @@ class SidebarProvider {
       }
       contextBlocks = await this._contextProviders.resolveAttachments(attachments, userText);
       // Run progressive Smart Context retrieval for chat, plan, and agent modes
-      // when the workspace is indexed and the user provided a query.
+      // when the workspace is indexed, the user provided a query, and @codebase
+      // is not already explicitly attached.
+      const hasCodebaseAttachment = attachments.some((attachment) => attachment.provider === 'codebase');
       const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '';
-      if (userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
+      if (!hasCodebaseAttachment && userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
         const embedModel = this._config.getModelForRole('embed') || null;
         const smartResult = await this._smartContext.explore({
           query: userText,
@@ -1282,7 +1284,7 @@ class SidebarProvider {
         });
         if (smartResult?.contextText) {
           contextBlocks.push({
-            label: `Smart Context (${smartResult.summary.relevantCount} files)`,
+            title: `Smart Context (${smartResult.summary.relevantCount} files)`,
             content: smartResult.contextText
           });
         }
@@ -1387,6 +1389,7 @@ class SidebarProvider {
     const tools = mode === 'agent'
       ? [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])]
       : this._tools.getReadOnlySchemas();
+    const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     let accumulatedText = '';
     let outputLimitWarning = '';
 
@@ -1420,7 +1423,7 @@ class SidebarProvider {
           }
         });
 
-        if (!result.toolCalls || result.toolCalls.length === 0 || mode !== 'agent') {
+        if (!result.toolCalls || result.toolCalls.length === 0) {
           if (chatModel.provider === 'ollama' && result.doneReason === 'length') {
             outputLimitWarning =
               'The response reached Ollama’s output-token limit and may be incomplete. Increase Chat max tokens in Models settings or ask for a shorter response.';
@@ -1439,7 +1442,15 @@ class SidebarProvider {
         });
 
         for (const tc of result.toolCalls) {
-          const mcpTool = this._mcp?.getTool(tc.name);
+          if (!allowedToolNames.has(tc.name)) {
+            llmMessages.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              content: `Tool "${tc.name}" is not available in ${mode.toUpperCase()} mode.`
+            });
+            continue;
+          }
+          const mcpTool = mode === 'agent' ? this._mcp?.getTool(tc.name) : null;
           let perm = mcpTool ? 'ask_first' : this._tools.getPermission(tc.name);
           if (!mcpTool && perm === 'automatic' && this._tools.requiresApproval?.(tc.name, tc.arguments)) {
             perm = 'ask_first';

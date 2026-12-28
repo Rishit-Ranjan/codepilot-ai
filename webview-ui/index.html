@@ -373,11 +373,13 @@
                   <input id="field-model-presence-penalty" class="cp-input" type="number" min="-2" max="2" step="0.1" placeholder="Provider default" />
                 </label>
               </div>
-              <div id="field-ollama-options" class="cp-generation-grid hidden">
+              <div id="field-local-context-option" class="hidden">
                 <label class="cp-label">
                   Context length (tokens)
                   <input id="field-model-context-length" class="cp-input" type="number" min="512" max="262144" step="512" placeholder="Model default" />
                 </label>
+              </div>
+              <div id="field-ollama-options" class="cp-generation-grid hidden">
                 <label class="cp-label">
                   Top K
                   <input id="field-model-top-k" class="cp-input" type="number" min="1" max="1000" step="1" placeholder="Ollama default" />

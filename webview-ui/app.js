@@ -700,6 +700,74 @@
     }
   });
 
+  const SLASH_COMMANDS = [
+    { name: 'chat', description: 'Switch to Chat mode (read-only Q&A)', action: () => vscode.postMessage({ type: 'setMode', mode: 'chat' }) },
+    { name: 'plan', description: 'Switch to Plan mode (step-by-step plan)', action: () => vscode.postMessage({ type: 'setMode', mode: 'plan' }) },
+    { name: 'agent', description: 'Switch to Agent mode (uses tools & edits files)', action: () => vscode.postMessage({ type: 'setMode', mode: 'agent' }) },
+    { name: 'new', description: 'Start a new chat session', action: () => document.getElementById('btn-new-session').click() },
+    { name: 'history', description: 'Open chat history', action: () => btnHistory.click() },
+    { name: 'file', description: 'Attach the active file', action: () => addAttachment({ provider: 'current_file', label: 'Current File' }) },
+    { name: 'codebase', description: 'Attach @Codebase context', action: () => addAttachment({ provider: 'codebase', label: 'Codebase' }) },
+    { name: 'models', description: 'Open Models settings', action: () => { activeSettingsTab = 'models'; switchMainView('settings'); } },
+    { name: 'rules', description: 'Open Rules settings', action: () => { activeSettingsTab = 'rules'; switchMainView('settings'); } },
+    { name: 'skills', description: 'Open Skills settings', action: () => { activeSettingsTab = 'skills'; switchMainView('settings'); } },
+    { name: 'tools', description: 'Open Built-in Tools settings', action: () => { activeSettingsTab = 'tools'; switchMainView('settings'); } },
+    { name: 'mcp', description: 'Open MCP Servers settings', action: () => { activeSettingsTab = 'mcp'; switchMainView('settings'); } },
+    { name: 'indexing', description: 'Open Indexing settings', action: () => { activeSettingsTab = 'indexing'; switchMainView('settings'); } },
+    { name: 'settings', description: 'Open General Settings', action: () => { activeSettingsTab = 'settings'; switchMainView('settings'); } }
+  ];
+
+  function getSlashCommandMatch(inputEl) {
+    const caret = inputEl.selectionStart ?? inputEl.value.length;
+    const beforeCaret = inputEl.value.slice(0, caret);
+    const match = beforeCaret.match(/^\/([^\s/]*)$/);
+    if (!match) return null;
+    return {
+      query: match[1].toLowerCase(),
+      start: 0,
+      end: caret
+    };
+  }
+
+  function openSlashCommandMenu(query) {
+    inlineMentionActive = true;
+    inlineMentionStart = 0;
+    activeSearchProvider = null;
+    contextSearchRequestId++;
+    contextMenuHeader.classList.add('hidden');
+    contextMenuList.innerHTML = '';
+
+    const filtered = SLASH_COMMANDS.filter((cmd) =>
+      !query || cmd.name.includes(query) || cmd.description.toLowerCase().includes(query)
+    );
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'cp-muted';
+      empty.style.padding = '8px';
+      empty.textContent = 'No matching commands.';
+      contextMenuList.appendChild(empty);
+    } else {
+      filtered.forEach((cmd) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cp-menu-item';
+        btn.innerHTML = `<span><strong>/${escapeHtml(cmd.name)}</strong></span><span class="cp-muted">${escapeHtml(cmd.description)}</span>`;
+        btn.addEventListener('click', () => {
+          chatInput.value = '';
+          resizeChatInput();
+          closeInlineMentionMenu();
+          cmd.action();
+          chatInput.focus();
+        });
+        contextMenuList.appendChild(btn);
+      });
+    }
+
+    menuContext.classList.remove('hidden');
+    setContextMenuSelection(0, true);
+  }
+
   function getInlineMentionMatch(inputEl) {
     const caret = inputEl.selectionStart ?? inputEl.value.length;
     const beforeCaret = inputEl.value.slice(0, caret);
@@ -1622,6 +1690,11 @@
 
   chatInput.addEventListener('input', () => {
     resizeChatInput();
+    const slash = getSlashCommandMatch(chatInput);
+    if (slash) {
+      openSlashCommandMenu(slash.query);
+      return;
+    }
     const mention = getInlineMentionMatch(chatInput);
     if (mention) {
       openInlineMentionMenu(mention.query, mention.start);

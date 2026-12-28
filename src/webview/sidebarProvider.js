@@ -33,6 +33,9 @@ function isTrivialOrGeneralChat(text, hasAttachments) {
   return false;
 }
 
+const TOOL_TTL_MS = 3 * 60 * 1000;
+const TOOL_TTL_TURNS = 3;
+
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -140,6 +143,7 @@ class SidebarProvider {
     this._indexerReady = services.indexerReady;
     this._smartContext = new SmartContextEngine(this._indexer);
     this._sessionSmartContext = new Map(); // sessionId -> { query, contextText, summary, timestamp }
+    this._sessionToolTTL = new Map(); // sessionId -> { expiresAt, remainingTurns }
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._mcp = services.mcpClientManager;
@@ -351,6 +355,7 @@ class SidebarProvider {
           }
           await this._sessions.deleteSession(msg.sessionId);
           this._sessionSmartContext.delete(msg.sessionId);
+          this._sessionToolTTL.delete(msg.sessionId);
           await this.pushFullState();
           break;
 
@@ -1430,10 +1435,27 @@ class SidebarProvider {
       modelTitle: chatModel.title
     });
 
-    const skipToolSchemas = mode === 'chat' && isTrivialOrGeneralChat(userText, attachments.length > 0 || imageAttachments.length > 0);
-    const tools = mode === 'agent'
-      ? [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])]
-      : (skipToolSchemas ? [] : this._tools.getReadOnlySchemas());
+    let tools;
+    if (mode === 'agent') {
+      tools = [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])];
+    } else {
+      const needsTools = !isTrivialOrGeneralChat(userText, attachments.length > 0 || imageAttachments.length > 0);
+      const now = Date.now();
+      const ttl = this._sessionToolTTL.get(session.id);
+      if (needsTools) {
+        this._sessionToolTTL.set(session.id, {
+          expiresAt: now + TOOL_TTL_MS,
+          remainingTurns: TOOL_TTL_TURNS
+        });
+        tools = this._tools.getReadOnlySchemas();
+      } else if (ttl && now < ttl.expiresAt && ttl.remainingTurns > 0) {
+        ttl.remainingTurns -= 1;
+        tools = this._tools.getReadOnlySchemas();
+      } else {
+        this._sessionToolTTL.delete(session.id);
+        tools = [];
+      }
+    }
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     let accumulatedText = '';
     let outputLimitWarning = '';

@@ -1,7 +1,80 @@
 'use strict';
 
 import { readFile } from 'fs/promises';
-import { join } from 'path';
+import { existsSync } from 'fs';
+import { dirname, join, relative, resolve } from 'path';
+
+const IMPORT_EXTS = ['', '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs', '/index.js', '/index.ts'];
+
+/**
+ * Extract lightweight structural intelligence (imports, exports, functions/classes)
+ * from a source file without external AST dependencies.
+ * @param {string} content
+ * @returns {{ imports: string[], exports: string[], symbols: string[] }}
+ */
+export function extractFileIntelligence(content) {
+  const text = String(content || '');
+  const imports = new Set();
+  const exports = new Set();
+  const symbols = new Set();
+
+  // JS/TS ESM imports & re-exports
+  for (const m of text.matchAll(/(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
+    if (m[1]) imports.add(m[1]);
+  }
+  // CommonJS require()
+  for (const m of text.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    if (m[1]) imports.add(m[1]);
+  }
+  // Python relative imports
+  for (const m of text.matchAll(/^\s*from\s+(\.+[\w.]*)\s+import\s+/gm)) {
+    if (m[1]) imports.add(m[1]);
+  }
+
+  // Exported declarations
+  for (const m of text.matchAll(/^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gm)) {
+    if (m[1]) exports.add(m[1]);
+  }
+
+  // Top-level / named functions and classes (JS/TS/Python)
+  for (const m of text.matchAll(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/gm)) {
+    if (m[1]) symbols.add(m[1]);
+  }
+  for (const m of text.matchAll(/^\s*(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)\b/gm)) {
+    if (m[1]) symbols.add(m[1]);
+  }
+  for (const m of text.matchAll(/^\s*def\s+([A-Za-z_][\w]*)\s*\(/gm)) {
+    if (m[1]) symbols.add(m[1]);
+  }
+
+  return {
+    imports: [...imports].slice(0, 12),
+    exports: [...exports].slice(0, 12),
+    symbols: [...symbols].slice(0, 16)
+  };
+}
+
+/**
+ * Safely resolve a relative import specifier to a workspace-relative file path.
+ * @param {string} fromRelPath
+ * @param {string} specifier
+ * @param {string} workspaceRoot
+ * @returns {string | null}
+ */
+function resolveLocalImport(fromRelPath, specifier, workspaceRoot) {
+  if (!workspaceRoot || !specifier || !specifier.startsWith('.')) return null;
+  const normalizedRoot = resolve(workspaceRoot);
+  const fromDir = dirname(resolve(normalizedRoot, fromRelPath));
+  const baseTarget = resolve(fromDir, specifier);
+  for (const ext of IMPORT_EXTS) {
+    const candidate = `${baseTarget}${ext}`;
+    if (!candidate.startsWith(normalizedRoot)) continue;
+    if (existsSync(candidate)) {
+      return relative(normalizedRoot, candidate).replace(/\\/g, '/');
+    }
+  }
+  return null;
+}
 
 /**
  * Rough token estimate (~4 characters per token for code/prose).
@@ -250,6 +323,42 @@ export class SmartContextEngine {
       }
     }
 
+    // Phase 3: Follow direct local imports from the top relevant findings
+    // so the model sees how the selected files are wired together.
+    if (workspaceRoot && state.relevantFindings.length > 0) {
+      const existing = new Set(state.relevantFindings.map((f) => f.file.replace(/\\/g, '/')));
+      const followLimit = 3;
+      let added = 0;
+
+      for (const finding of [...state.relevantFindings]) {
+        if (added >= followLimit || signal?.aborted) break;
+        try {
+          const absPath = join(workspaceRoot, finding.file);
+          const raw = await readFile(absPath, 'utf8');
+          const intel = extractFileIntelligence(raw);
+          finding.intel = intel;
+
+          for (const spec of intel.imports) {
+            if (added >= followLimit) break;
+            const resolved = resolveLocalImport(finding.file, spec, workspaceRoot);
+            if (!resolved || existing.has(resolved)) continue;
+            existing.add(resolved);
+            state.relevantFindings.push({
+              file: resolved,
+              startLine: 1,
+              endLine: 120,
+              symbols: [],
+              score: (finding.score || 0) * 0.5,
+              summary: `Imported by ${finding.file}`
+            });
+            added += 1;
+          }
+        } catch {
+          // Skip unreadable files gracefully.
+        }
+      }
+    }
+
     const contextText = await this.buildFinalContext(state, workspaceRoot);
     return {
       state,
@@ -319,10 +428,12 @@ export class SmartContextEngine {
 
     for (const finding of state.relevantFindings) {
       let snippet = '';
+      let intel = finding.intel || null;
       if (workspaceRoot) {
         try {
           const absPath = join(workspaceRoot, finding.file);
           const raw = await readFile(absPath, 'utf8');
+          if (!intel) intel = extractFileIntelligence(raw);
           const lines = raw.split(/\r?\n/);
           const start = Math.max(0, (finding.startLine || 1) - 1);
           const end = Math.min(lines.length, finding.endLine || lines.length);
@@ -332,8 +443,15 @@ export class SmartContextEngine {
         }
       }
 
+      const metaParts = [];
+      if (intel?.exports?.length) metaParts.push(`Exports: ${intel.exports.join(', ')}`);
+      if (intel?.symbols?.length) metaParts.push(`Symbols: ${intel.symbols.join(', ')}`);
+      const localImports = (intel?.imports || []).filter((s) => s.startsWith('.'));
+      if (localImports.length) metaParts.push(`Imports: ${localImports.join(', ')}`);
+      const metaLine = metaParts.length ? `${metaParts.join(' | ')}\n` : '';
+
       const header = `### ${finding.file}:${finding.startLine}-${finding.endLine}${finding.summary ? ` — ${finding.summary}` : ''}`;
-      const block = snippet ? `${header}\n\`\`\`\n${snippet}\n\`\`\`` : header;
+      const block = snippet ? `${header}\n${metaLine}\`\`\`\n${snippet}\n\`\`\`` : `${header}${metaLine ? `\n${metaLine}` : ''}`;
       const cost = estimateTokens(block);
       if (sections.length > 0 && usedTokens + cost > budget) {
         break;

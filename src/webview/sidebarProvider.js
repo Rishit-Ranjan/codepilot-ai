@@ -139,6 +139,7 @@ class SidebarProvider {
     this._indexer = services.indexer;
     this._indexerReady = services.indexerReady;
     this._smartContext = new SmartContextEngine(this._indexer);
+    this._sessionSmartContext = new Map(); // sessionId -> { query, contextText, summary, timestamp }
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._mcp = services.mcpClientManager;
@@ -1311,9 +1312,22 @@ class SidebarProvider {
           signal: abortController.signal
         });
         if (smartResult?.contextText) {
+          this._sessionSmartContext.set(session.id, {
+            query: userText,
+            contextText: smartResult.contextText,
+            summary: smartResult.summary,
+            timestamp: Date.now()
+          });
           contextBlocks.push({
             title: `Smart Context (${smartResult.summary.relevantCount} files)`,
             content: smartResult.contextText
+          });
+        } else if (this._sessionSmartContext.has(session.id)) {
+          // Reuse the last verified bundle for follow-up turns or after switching models.
+          const cached = this._sessionSmartContext.get(session.id);
+          contextBlocks.push({
+            title: `Smart Context handoff (${cached.summary.relevantCount} files from earlier query)`,
+            content: cached.contextText
           });
         }
       }

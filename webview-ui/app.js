@@ -819,6 +819,12 @@
 
   document.getElementById('btn-at-context').addEventListener('click', (e) => {
     e.stopPropagation();
+    const attachMenu = document.getElementById('menu-attachment-picker');
+    const attachBtn = document.getElementById('btn-attachment-picker');
+    if (attachMenu && !attachMenu.classList.contains('hidden')) {
+      attachMenu.classList.add('hidden');
+      if (attachBtn) attachBtn.setAttribute('aria-expanded', 'false');
+    }
     if (menuContext.classList.contains('hidden')) {
       openContextMenu();
     } else {
@@ -1593,16 +1599,10 @@
   document.getElementById('btn-attachment-picker').addEventListener('click', (event) => {
     event.stopPropagation();
     const menu = document.getElementById('menu-attachment-picker');
-    const open = menu.classList.toggle('hidden');
-    if (!open) {
-      const rect = event.currentTarget.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, rect.left)}px`;
-      menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
-    } else {
-      menu.style.left = '';
-      menu.style.bottom = '';
-    }
-    event.currentTarget.setAttribute('aria-expanded', String(!open));
+    const isHidden = menu.classList.toggle('hidden');
+    menu.style.left = '';
+    menu.style.bottom = '';
+    event.currentTarget.setAttribute('aria-expanded', String(!isHidden));
   });
   document.getElementById('btn-stop').addEventListener('click', (event) => {
     event.preventDefault();

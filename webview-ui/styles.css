@@ -408,21 +408,72 @@ textarea:focus-visible,
 }
 
 #btn-model-picker {
-  max-width: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 220px;
   min-width: 0;
   text-align: left;
-  padding-inline: 4px;
-  background: transparent;
-  border-color: transparent;
+  padding-inline: 10px;
+  background: var(--vscode-dropdown-background, var(--surface-elevated));
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+#btn-model-picker:hover {
+  border-color: var(--fg-muted);
 }
 
 #btn-model-picker #label-model {
   display: inline-block;
-  max-width: none;
-  overflow: visible;
-  text-overflow: clip;
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  vertical-align: middle;
+}
+
+.cp-toolbar-icon-btn {
+  min-width: 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 14px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.cp-skills-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.cp-skills-btn:hover {
+  color: var(--fg);
+  background: var(--vscode-toolbar-hoverBackground, rgba(127, 127, 127, 0.12));
+  border-color: transparent;
+}
+
+.cp-active-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-color: transparent;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cp-active-file-btn:hover {
+  border-color: transparent;
 }
 
 #label-mode,
@@ -742,13 +793,13 @@ textarea:focus-visible,
   position: absolute;
   top: auto !important;
   bottom: calc(100% + 6px);
-  left: 0;
-  right: auto;
+  left: auto;
+  right: 0;
   min-width: 0 !important;
   width: max-content !important;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 24px);
   box-sizing: border-box;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   overflow: visible;
   display: flex;
   align-items: center;
@@ -926,12 +977,15 @@ textarea:focus-visible,
   top: auto;
   bottom: calc(100% + 6px);
   left: 0;
+  right: 0;
   min-width: 0;
-  width: min(300px, calc(100vw - 32px));
-  max-width: calc(100vw - 32px);
+  width: min(320px, 100%);
+  max-width: calc(100vw - 24px);
 }
 
-.cp-context-popover .cp-popover-list { max-height: 260px; }
+.cp-context-popover .cp-popover-list {
+  max-height: min(260px, 45vh);
+}
 
 .cp-popover-title {
   display: flex;
@@ -1705,43 +1759,85 @@ textarea:focus-visible,
 
 /* Keep the composer actions inside the sidebar on narrow VS Code panels. */
 @media (max-width: 620px) {
-  .cp-composer-bottom { flex-wrap: nowrap; }
+  .cp-composer-bottom {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+  }
   .cp-composer-left {
     width: auto;
     flex: 1 1 auto;
     min-width: 0;
+    overflow: visible;
+    flex-wrap: nowrap;
+    gap: 2px;
   }
-  .cp-composer-left { overflow: visible; flex-wrap: nowrap; row-gap: 0; }
-  .cp-composer-right { width: auto; flex: 0 0 auto; min-width: 0; }
+  .cp-composer-right {
+    width: auto;
+    flex: 0 0 auto;
+    min-width: 0;
+    margin-left: auto;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .cp-selection-group {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 2px;
+  }
   .cp-composer-left .cp-dropdown-wrap {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
   }
   .cp-composer-left .cp-dropdown-wrap:nth-child(2) {
-    flex: 1 1 120px;
-    min-width: 80px;
-  }
-  .cp-composer-left .cp-dropdown-wrap:nth-child(2) #btn-model-picker {
-    width: 100%;
+    flex: 0 1 auto;
     min-width: 0;
   }
   #btn-mode-picker,
-  #btn-model-picker,
-  #btn-skills-picker {
+  #btn-model-picker {
     max-width: 100%;
   }
-  .cp-composer-right {
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-    margin-left: auto;
-    gap: 3px;
-  }
-  #btn-send-active-file { display: none; }
-  #btn-send { margin-left: 0; flex-shrink: 0; }
-  #menu-model-picker {
-    width: min(300px, calc(100vw - 16px));
+  #btn-model-picker {
     min-width: 0;
-    max-width: calc(100vw - 16px);
+    width: 100%;
+    overflow: hidden;
+  }
+  #btn-model-picker #label-model {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cp-skills-btn .cp-skills-label {
+    display: none;
+  }
+  .cp-skills-btn {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  #btn-send-active-file {
+    display: none;
+  }
+  #btn-send {
+    margin-left: 0;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .cp-composer-right #btn-stop {
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+  #menu-model-picker {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 62px;
+    top: auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
   }
   #menu-skills-picker {
     position: fixed;
@@ -1758,51 +1854,6 @@ textarea:focus-visible,
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  #btn-model-picker {
-    min-width: 120px;
-    max-width: none;
-    flex: 1 1 auto;
-    overflow: hidden;
-  }
-  #btn-model-picker #label-model { overflow: hidden; text-overflow: ellipsis; }
-  #btn-skills-picker {
-    width: 38px;
-    min-width: 38px;
-    padding-inline: 7px;
-    overflow: hidden;
-    font-size: 0;
-  }
-  #btn-skills-picker:first-letter { font-size: 14px; }
-  .cp-composer-right { display: flex; }
-  #btn-send {
-    width: 34px;
-    min-width: 34px;
-    height: 32px;
-    padding: 0;
-    font-size: 0;
-  }
-  #btn-send::after {
-    content: '↵';
-    font-size: 16px;
-    line-height: 1;
-  }
-  .cp-composer-bottom { align-items: center; }
-  .cp-composer-left {
-    width: auto;
-    flex: 1 1 auto;
-    flex-wrap: nowrap;
-    margin-left: 0;
-  }
-  .cp-composer-right {
-    width: auto;
-    flex: 0 0 auto;
-    margin-left: auto;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-    gap: 3px;
-  }
-  .cp-composer-right #btn-send,
-  .cp-composer-right #btn-stop { margin-left: 0; flex-shrink: 0; }
 }
 
 @media (max-width: 360px) {
@@ -1812,17 +1863,17 @@ textarea:focus-visible,
   }
 
   #btn-mode-picker {
-    width: 42px;
-    padding-inline: 8px;
+    width: 36px;
+    min-width: 36px;
+    padding-inline: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   #btn-mode-picker #label-mode {
     font-size: 0;
-  }
-
-  #btn-mode-picker #label-mode::before {
-    content: '▱';
-    font-size: 14px;
+    gap: 0;
   }
 
   #btn-model-picker {
@@ -1857,28 +1908,63 @@ textarea:focus-visible,
 
 @container (max-width: 440px) {
   .cp-composer-bottom {
-    align-items: stretch;
-  }
-
-  .cp-composer-left,
-  .cp-composer-right {
-    flex: 1 1 100%;
-  }
-
-  .cp-composer-right {
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
   }
 
   .cp-composer-left {
-    flex: 1 1 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
   }
 
   .cp-selection-group {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    gap: 2px;
+  }
+
+  .cp-composer-left .cp-dropdown-wrap:nth-child(2) {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  #btn-model-picker {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  #btn-model-picker #label-model {
     max-width: 100%;
   }
 
-  .cp-attachment-group {
-    margin-left: 0;
+  .cp-composer-right {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
+
+  #btn-send {
+    width: 34px;
+    min-width: 34px;
+    height: 32px;
+    padding: 0;
+    font-size: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  #btn-send::after {
+    content: '↵';
+    font-size: 16px;
+    line-height: 1;
   }
 }
 

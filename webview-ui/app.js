@@ -3005,7 +3005,6 @@
     const temperatureInput = document.getElementById('field-model-temperature');
     temperatureInput.max = provider === 'anthropic' ? '1' : '2';
     document.getElementById('field-penalty-options').classList.toggle('hidden', provider === 'anthropic');
-    document.getElementById('field-local-context-option').classList.toggle('hidden', provider !== 'ollama' && provider !== 'lmstudio');
     document.getElementById('field-ollama-options').classList.toggle('hidden', provider !== 'ollama');
   }
 
@@ -3238,7 +3237,7 @@
         topP: readOptionalNumber('field-model-top-p'),
         frequencyPenalty: readOptionalNumber('field-model-frequency-penalty'),
         presencePenalty: readOptionalNumber('field-model-presence-penalty'),
-        contextLength: (provider === 'ollama' || provider === 'lmstudio') ? readOptionalNumber('field-model-context-length') : undefined,
+        contextLength: readOptionalNumber('field-model-context-length'),
         topK: provider === 'ollama' ? readOptionalNumber('field-model-top-k') : undefined,
         repeatPenalty: provider === 'ollama' ? readOptionalNumber('field-model-repeat-penalty') : undefined
       }

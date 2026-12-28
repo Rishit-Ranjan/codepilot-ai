@@ -349,7 +349,7 @@
           </label>
           <details class="cp-card cp-generation-options" open>
             <summary>Generation options (optional)</summary>
-            <p class="cp-muted">Blank values use app or provider defaults. Context length, Top K, and Repeat penalty are Ollama-only options.</p>
+            <p class="cp-muted">Blank values use app or provider defaults. Top K and Repeat penalty are Ollama-only options.</p>
             <div class="cp-generation-grid">
               <label class="cp-label">
                 Temperature
@@ -363,7 +363,7 @@
                 Top P
                 <input id="field-model-top-p" class="cp-input" type="number" min="0" max="1" step="0.05" placeholder="Provider default" />
               </label>
-              <div id="field-local-context-option" class="hidden">
+              <div id="field-local-context-option">
                 <label class="cp-label">
                   Context length (tokens)
                   <input id="field-model-context-length" class="cp-input" type="number" min="512" max="262144" step="512" placeholder="Model default" />

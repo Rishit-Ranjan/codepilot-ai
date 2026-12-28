@@ -1,11 +1,15 @@
 'use strict';
 
 import { readFileSync } from 'fs';
-import { join } from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { extname, join, resolve } from 'path';
 import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
 import { SmartContextEngine } from '../context/smartContextEngine.js';
 import { sanitizeMcpServer } from '../core/configManager.js';
+
+const execFileAsync = promisify(execFile);
 
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -1477,6 +1481,12 @@ class SidebarProvider {
               toolOutput = mcpTool
                 ? await this._mcp.callTool(tc.name, tc.arguments, mcpTool)
                 : await this._tools.execute(tc.name, tc.arguments);
+              if (!mcpTool && (tc.name === 'edit_existing_file' || tc.name === 'create_new_file') && tc.arguments?.path) {
+                const verification = await this._verifyEditedFile(tc.arguments.path);
+                if (verification) {
+                  toolOutput = `${toolOutput}\n${verification}`;
+                }
+              }
             } catch (toolErr) {
               toolOutput = `Tool error: ${toolErr.message}`;
             }
@@ -1568,6 +1578,57 @@ class SidebarProvider {
     } finally {
       releaseAbortController();
     }
+  }
+
+  async _verifyEditedFile(relPath) {
+    const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '';
+    if (!workspaceRoot || !relPath) return '';
+    const normalizedRoot = resolve(workspaceRoot);
+    const fullPath = resolve(normalizedRoot, String(relPath));
+    if (!fullPath.startsWith(normalizedRoot)) return '';
+
+    const ext = extname(fullPath).toLowerCase();
+    const issues = [];
+
+    if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+      try {
+        await execFileAsync(process.execPath, ['--check', fullPath], {
+          timeout: 5000,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+        });
+      } catch (err) {
+        const msg = String(err?.stderr || err?.message || 'Syntax check failed').trim();
+        issues.push(`Syntax error (node --check):\n${msg.slice(0, 800)}`);
+      }
+    } else if (ext === '.json') {
+      try {
+        JSON.parse(readFileSync(fullPath, 'utf8'));
+      } catch (err) {
+        issues.push(`JSON parse error: ${String(err?.message || 'Invalid JSON').slice(0, 400)}`);
+      }
+    }
+
+    // Check VS Code error diagnostics for the edited file (covers TS, Python, CSS, HTML, etc.).
+    try {
+      const uri = this._vscode.Uri.file(fullPath);
+      const diagnostics = this._vscode.languages.getDiagnostics(uri) || [];
+      const errors = diagnostics
+        .filter((d) => d && d.severity === this._vscode.DiagnosticSeverity.Error)
+        .slice(0, 8);
+      if (errors.length > 0) {
+        const formatted = errors
+          .map((d) => `Line ${(d.range?.start?.line ?? 0) + 1}: ${d.message}`)
+          .join('\n');
+        issues.push(`VS Code diagnostics (${errors.length} error${errors.length === 1 ? '' : 's'}):\n${formatted}`);
+      }
+    } catch {
+      // Diagnostics are best-effort.
+    }
+
+    if (issues.length === 0) {
+      return `[Post-edit verification] ${relPath}: OK (no syntax or diagnostic errors detected).`;
+    }
+    return `[Post-edit verification] ${relPath} has issues — fix them before finishing:\n${issues.join('\n\n')}`;
   }
 
   _requestToolApproval(messageId, toolCall, signal) {

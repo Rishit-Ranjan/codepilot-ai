@@ -11,6 +11,28 @@ import { sanitizeMcpServer } from '../core/configManager.js';
 
 const execFileAsync = promisify(execFile);
 
+function isTrivialOrGeneralChat(text, hasAttachments) {
+  if (hasAttachments) return false;
+  const normalized = String(text || '').trim().toLowerCase();
+  if (!normalized) return true;
+
+  // Greetings and quick acknowledgments.
+  if (/^(hi+|hey+|hello+|yo|sup|ok+|okay|thanks?|thank you|thx|ty|cool|nice|great|awesome|got it|sure|yes|yeah|yep|no|nope|bye+|good (morning|afternoon|evening|night))[!.?\s]*$/.test(normalized)) {
+    return true;
+  }
+
+  // Skip heavy context/tools only for short messages with no code or workspace intent.
+  const wordCount = normalized.split(/\s+/).length;
+  if (wordCount <= 8) {
+    const looksLikeCodeOrWorkspace =
+      /[`\\/_]|(\.\w{1,5}\b)/.test(normalized) ||
+      /\b(file|files|folder|dir|directory|code|codebase|workspace|repo|project|function|class|method|variable|symbol|import|export|bug|error|fix|edit|write|create|delete|refactor|rename|list|search|find|grep|read|open|show|check|test|build|run|install|debug|config|setting|api|endpoint|model|context|smart context|plan|diff|git|terminal|css|html|json|js|ts|py)\b/.test(normalized);
+    if (!looksLikeCodeOrWorkspace) return true;
+  }
+
+  return false;
+}
+
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -1273,8 +1295,10 @@ class SidebarProvider {
       // when the workspace is indexed, the user provided a query, and @codebase
       // is not already explicitly attached.
       const hasCodebaseAttachment = attachments.some((attachment) => attachment.provider === 'codebase');
+      const hasAnyAttachment = attachments.length > 0 || imageAttachments.length > 0;
+      const skipHeavyContext = mode === 'chat' && isTrivialOrGeneralChat(userText, hasAnyAttachment);
       const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '';
-      if (!hasCodebaseAttachment && userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
+      if (!skipHeavyContext && !hasCodebaseAttachment && userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
         const embedModel = this._config.getModelForRole('embed') || null;
         const smartResult = await this._smartContext.explore({
           query: userText,
@@ -1391,9 +1415,10 @@ class SidebarProvider {
       modelTitle: chatModel.title
     });
 
+    const skipToolSchemas = mode === 'chat' && isTrivialOrGeneralChat(userText, attachments.length > 0 || imageAttachments.length > 0);
     const tools = mode === 'agent'
       ? [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])]
-      : this._tools.getReadOnlySchemas();
+      : (skipToolSchemas ? [] : this._tools.getReadOnlySchemas());
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     let accumulatedText = '';
     let outputLimitWarning = '';

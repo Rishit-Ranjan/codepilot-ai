@@ -4,6 +4,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
+import { SmartContextEngine } from '../context/smartContextEngine.js';
 import { sanitizeMcpServer } from '../core/configManager.js';
 
 const MAX_IMAGE_COUNT = 8;
@@ -111,6 +112,7 @@ class SidebarProvider {
     this._llm = services.llmClient;
     this._indexer = services.indexer;
     this._indexerReady = services.indexerReady;
+    this._smartContext = new SmartContextEngine(this._indexer);
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._mcp = services.mcpClientManager;
@@ -1263,6 +1265,28 @@ class SidebarProvider {
         await this.triggerReindex();
       }
       contextBlocks = await this._contextProviders.resolveAttachments(attachments, userText);
+      // Run progressive Smart Context retrieval for chat, plan, and agent modes
+      // when the workspace is indexed and the user provided a query.
+      const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '';
+      if (userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
+        const embedModel = this._config.getModelForRole('embed') || null;
+        const smartResult = await this._smartContext.explore({
+          query: userText,
+          workspaceRoot,
+          modelConfig: chatModel,
+          embedModel,
+          llmClient: null, // Fast deterministic ranking by default; avoids extra latency/VRAM per turn
+          maxFilesPerBatch: 5,
+          maxIterations: 4,
+          signal: abortController.signal
+        });
+        if (smartResult?.contextText) {
+          contextBlocks.push({
+            label: `Smart Context (${smartResult.summary.relevantCount} files)`,
+            content: smartResult.contextText
+          });
+        }
+      }
     } catch (err) {
       releaseAbortController();
       throw err;

@@ -181,8 +181,11 @@
   }
 
   function showErrorToast(message) {
-    const text = String(message || 'Model request failed.');
-    showToast(text, text.startsWith('Ollama is unavailable.'));
+    let text = String(message || 'Model request failed.').trim();
+    if (/^fetch failed$|econnrefused|failed to fetch/i.test(text)) {
+      text = 'Could not reach the model provider. If using a local server (LM Studio / Ollama), make sure it is running and check the API Base URL in Models settings.';
+    }
+    showToast(text, text.startsWith('Ollama is unavailable.') || text.startsWith('Could not reach the model provider.'));
   }
 
   function getCliProviderState(cliId = cliState.selected) {

@@ -364,6 +364,46 @@ class SidebarProvider {
           await this.pushFullState();
           break;
 
+        case 'regenerateMessage': {
+          const session = await this._sessions.getActiveSession();
+          if (!session || session.id !== msg.sessionId) break;
+          const idx = session.messages.findIndex((m) => m.id === msg.messageId);
+          if (idx === -1) break;
+          let prevUser = null;
+          for (let i = idx - 1; i >= 0; i--) {
+            if (session.messages[i].role === 'user') {
+              prevUser = session.messages[i];
+              break;
+            }
+          }
+          if (!prevUser) break;
+          await this._sessions.deleteMessage(session.id, msg.messageId);
+          await this.pushFullState();
+          await this._enqueueChatTurn({
+            type: 'sendMessage',
+            sessionId: session.id,
+            text: prevUser.content || '',
+            mode: prevUser.mode || this._mode,
+            attachments: prevUser.attachments || [],
+            skillIds: prevUser.skillIds || []
+          });
+          break;
+        }
+
+        case 'continueMessage': {
+          const session = await this._sessions.getActiveSession();
+          if (!session || session.id !== msg.sessionId) break;
+          await this._enqueueChatTurn({
+            type: 'sendMessage',
+            sessionId: session.id,
+            text: 'Continue from where you left off without repeating earlier content.',
+            mode: this._mode,
+            attachments: [],
+            skillIds: []
+          });
+          break;
+        }
+
         case 'setRoleModel':
           await this._config.setRoleModel(msg.role, msg.modelId, msg.modelSlug);
           await this.pushFullState();
@@ -1427,12 +1467,15 @@ class SidebarProvider {
       }
     }
 
+    const displayModelTitle = chatModel.model && chatModel.model !== chatModel.title
+      ? `${chatModel.title} · ${chatModel.model}`
+      : chatModel.title;
     const assistantMsgId = `msg-${Date.now() + 1}-${Math.random().toString(36).slice(2, 8)}`;
     this.postMessage({
       type: 'streamStart',
       messageId: assistantMsgId,
       sessionId: session.id,
-      modelTitle: chatModel.title
+      modelTitle: displayModelTitle
     });
 
     let tools;
@@ -1581,7 +1624,7 @@ class SidebarProvider {
         id: assistantMsgId,
         role: 'assistant',
         content: accumulatedText || '(No response text)',
-        modelTitle: chatModel.title,
+        modelTitle: displayModelTitle,
         timestamp: Date.now(),
         ...(outputLimitWarning ? { incomplete: true } : {})
       };

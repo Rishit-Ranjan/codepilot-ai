@@ -1936,27 +1936,55 @@
               return `<button class="cp-message-video-button" data-view-message-image="${previewId}" title="Play ${escapeHtml(video.name)}" aria-label="Play ${escapeHtml(video.name)}"><span class="cp-video-play" aria-hidden="true">&#9654;</span><span class="cp-video-card-text"><strong>${escapeHtml(video.name)}</strong><span>${formatVideoDuration(video.duration)} · ${video.frameCount} sampled frames</span></span></button>`;
             }).join('')}</div>`
           : '';
+        const canRegenerate = m.role === 'assistant' && !m.isPending && !hasActiveStream;
+        const actionButtons = m.isPending ? '' : `
+          <div class="cp-msg-actions" role="group" aria-label="Message actions">
+            ${canRegenerate ? `<button class="cp-msg-action-btn" data-regen-msg="${escapeHtml(m.id)}" title="Regenerate response" aria-label="Regenerate response">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/>
+                <path d="M13.5 3v3.5H10"/>
+              </svg>
+            </button>
+            <button class="cp-msg-action-btn" data-continue-msg="${escapeHtml(m.id)}" title="Continue response" aria-label="Continue response">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 8h10"/>
+                <path d="M9.5 4.5L13 8l-3.5 3.5"/>
+              </svg>
+            </button>` : ''}
+            ${canEdit ? `<button class="cp-msg-action-btn" data-edit-msg="${escapeHtml(m.id)}" title="Edit and resend prompt" aria-label="Edit and resend prompt">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9.5 3.5l3 3M2.5 13.5l3.2-.7 7.8-7.8a1.4 1.4 0 0 0-2-2l-7.8 7.8z"/>
+              </svg>
+            </button>` : ''}
+            <button class="cp-msg-action-btn" data-share-msg="${escapeHtml(m.id)}" title="Share / copy message" aria-label="Share or copy message">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="3.5" r="1.8"/>
+                <circle cx="4" cy="8" r="1.8"/>
+                <circle cx="12" cy="12.5" r="1.8"/>
+                <path d="M5.6 7.1l4.8-2.7M5.6 8.9l4.8 2.7"/>
+              </svg>
+            </button>
+            <button class="cp-msg-action-btn cp-msg-action-danger" data-del-msg="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 4.5h11"/>
+                <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/>
+                <path d="M4 4.5l.7 8.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.5"/>
+              </svg>
+            </button>
+          </div>
+        `;
         return `
-          <div class="cp-msg ${m.role}" data-msg-id="${escapeHtml(m.id || m.clientMessageId || '')}">
-            <div class="cp-msg-meta">
-              <strong>${badge}</strong>
-              <span style="display:inline-flex;align-items:center;gap:6px;">
-                <span>${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
-                ${canEdit ? `<button class="cp-icon-btn" data-edit-msg="${escapeHtml(m.id)}" title="Edit and resend prompt" aria-label="Edit and resend prompt" style="padding:2px;opacity:0.75;">
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9.5 3.5l3 3M2.5 13.5l3.2-.7 7.8-7.8a1.4 1.4 0 0 0-2-2l-7.8 7.8z"/>
-                  </svg>
-                </button>` : ''}
-                ${m.isPending ? '' : `<button class="cp-icon-btn" data-del-msg="${escapeHtml(m.id)}" title="Delete message" aria-label="Delete message" style="padding:2px;opacity:0.65;">
-                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M2.5 4.5h11"/>
-                    <path d="M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/>
-                    <path d="M4 4.5l.7 8.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.5"/>
-                  </svg>
-                </button>`}
-              </span>
+          <div class="cp-msg-wrap ${m.role}">
+            <div class="cp-msg ${m.role}" data-msg-id="${escapeHtml(m.id || m.clientMessageId || '')}">
+              <div class="cp-msg-meta">
+                <strong>${badge}</strong>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span>${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
+                </span>
+              </div>
+              <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}${videoMarkup}</div>
             </div>
-            <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}${videoMarkup}</div>
+            ${actionButtons}
           </div>
         `;
       };
@@ -1997,6 +2025,51 @@
           type: 'deleteMessage',
           sessionId: activeSession.id,
           messageId: btn.dataset.delMsg
+        });
+      });
+    });
+    chatMessagesEl.querySelectorAll('button[data-share-msg]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const message = activeSession?.messages?.find((item) => item.id === btn.dataset.shareMsg);
+        const text = String(message?.content || '').trim();
+        if (!text) return;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          showToast('Message copied to clipboard.');
+        } catch {
+          showErrorToast('Could not copy message.');
+        }
+      });
+    });
+    chatMessagesEl.querySelectorAll('button[data-regen-msg]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeSession?.id) return;
+        vscode.postMessage({
+          type: 'regenerateMessage',
+          sessionId: activeSession.id,
+          messageId: btn.dataset.regenMsg
+        });
+      });
+    });
+    chatMessagesEl.querySelectorAll('button[data-continue-msg]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeSession?.id) return;
+        vscode.postMessage({
+          type: 'continueMessage',
+          sessionId: activeSession.id,
+          messageId: btn.dataset.continueMsg
         });
       });
     });

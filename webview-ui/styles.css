@@ -1110,6 +1110,62 @@ textarea:focus-visible,
   container-type: inline-size;
 }
 
+.cp-msg-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cp-msg-wrap.user {
+  align-items: flex-end;
+}
+
+.cp-msg-wrap.assistant {
+  align-items: stretch;
+}
+
+.cp-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.cp-msg-wrap.user .cp-msg-actions {
+  justify-content: flex-end;
+}
+
+.cp-msg-wrap.assistant .cp-msg-actions {
+  justify-content: flex-start;
+}
+
+.cp-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--fg);
+  opacity: 0.85;
+  cursor: pointer;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.cp-msg-action-btn:hover {
+  opacity: 1;
+  background: var(--vscode-toolbar-hoverBackground, rgba(127, 127, 127, 0.18));
+}
+
+.cp-msg-action-danger:hover {
+  color: var(--danger);
+}
+
 .cp-msg {
   box-sizing: border-box;
   min-width: 0;

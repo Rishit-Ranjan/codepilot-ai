@@ -473,42 +473,51 @@ class BuiltInToolsRunner {
 
         if (Array.isArray(uris)) {
           const skipExt = /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|pdf|zip|tar|gz|vsix|exe|dll|so|dylib|bin|mp4|webm|mp3|wav)$/i;
-          for (const uri of uris) {
-            if (matches.length >= maxResults) {
-              truncated = true;
-              break;
-            }
-            const filePath = uri.fsPath;
-            if (!filePath || skipExt.test(filePath)) continue;
-            let stat;
-            try {
-              stat = await fs.promises.stat(filePath);
-            } catch (_) {
-              continue;
-            }
-            if (!stat.isFile() || stat.size > 512 * 1024) continue;
-            let content;
-            try {
-              content = await fs.promises.readFile(filePath, 'utf8');
-            } catch (_) {
-              continue;
-            }
-            if (content.includes('\0')) continue;
-            const rel = path.relative(root, filePath).replace(/\\/g, '/');
-            const lines = content.split(/\r?\n/);
-            for (let i = 0; i < lines.length; i++) {
-              const line = lines[i];
-              const hit = matcher
-                ? matcher.test(line)
-                : (caseSensitive ? line : line.toLowerCase()).includes(needle);
-              if (!hit) continue;
-              matches.push(`${rel}:${i + 1}: ${line.trimEnd().slice(0, 240)}`);
-              if (matches.length >= maxResults) {
-                truncated = true;
-                break;
+          const concurrency = Math.min(12, uris.length);
+          let nextIndex = 0;
+
+          const scanFile = async () => {
+            while (!truncated) {
+              const idx = nextIndex++;
+              if (idx >= uris.length) return;
+              const filePath = uris[idx]?.fsPath;
+              if (!filePath || skipExt.test(filePath)) continue;
+              let stat;
+              try {
+                stat = await fs.promises.stat(filePath);
+              } catch (_) {
+                continue;
+              }
+              if (!stat.isFile() || stat.size > 512 * 1024) continue;
+              let content;
+              try {
+                content = await fs.promises.readFile(filePath, 'utf8');
+              } catch (_) {
+                continue;
+              }
+              if (content.includes('\0') || truncated) continue;
+              const rel = path.relative(root, filePath).replace(/\\/g, '/');
+              const lines = content.split(/\r?\n/);
+              for (let i = 0; i < lines.length; i++) {
+                if (matches.length >= maxResults) {
+                  truncated = true;
+                  return;
+                }
+                const line = lines[i];
+                const hit = matcher
+                  ? matcher.test(line)
+                  : (caseSensitive ? line : line.toLowerCase()).includes(needle);
+                if (!hit) continue;
+                matches.push(`${rel}:${i + 1}: ${line.trimEnd().slice(0, 240)}`);
+                if (matches.length >= maxResults) {
+                  truncated = true;
+                  return;
+                }
               }
             }
-          }
+          };
+
+          await Promise.all(Array.from({ length: concurrency }, () => scanFile()));
           if (matches.length > 0) {
             return matches.join('\n') + (truncated ? `\n... (truncated at ${maxResults} matches)` : '');
           }

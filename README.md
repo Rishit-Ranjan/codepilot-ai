@@ -103,6 +103,22 @@ Use the history button in the CLI tab to switch between saved CLI conversations 
 
 Other CLIs are not integrated yet; their command-line and streaming interfaces must be verified before they can be safely supported.
 
+## Smart Control
+
+CodePilot Coder features Smart Control, allowing the assistant to perform actions directly within your workspace using built-in tools. When enabled, the model can:
+
+* Read Files: Access and analyze existing workspace files.
+* Create Files: Generate new files based on your requirements.
+* Edit Files: Apply targeted code changes or refactors directly to your source files.
+* Run Terminal Commands: Execute commands in your workspace directory.
+
+Security & Permissions
+To ensure safety, tool usage is governed by permission levels:
+- Automatic: Tools that perform read-only operations (e.g., read_file) run automatically to provide context.
+- Ask First: Tools that modify your workspace (e.g., edit_existing_file, create_new_file) require your explicit approval before execution.
+
+*Note: Always review suggested edits in the chat interface before approving them. CodePilot AI does not run in a sandboxed environment; tool execution has the same permissions as your VS Code instance.*
+
 ## Configure Models
 
 Open **Models** in the sidebar settings. CodePilot Coder supports separate model roles:

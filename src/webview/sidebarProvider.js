@@ -1502,9 +1502,39 @@ class SidebarProvider {
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     let accumulatedText = '';
     let outputLimitWarning = '';
+    const createTokenEmitter = () => {
+      let iterationHasContent = false;
+      return (token) => {
+        if (!token) return;
+        if (
+          !iterationHasContent &&
+          accumulatedText.trim() &&
+          !accumulatedText.endsWith('\n') &&
+          !token.startsWith('\n')
+        ) {
+          const separator = '\n\n';
+          accumulatedText += separator;
+          this.postMessage({
+            type: 'streamChunk',
+            messageId: assistantMsgId,
+            sessionId: session.id,
+            chunk: separator
+          });
+        }
+        iterationHasContent = true;
+        accumulatedText += token;
+        this.postMessage({
+          type: 'streamChunk',
+          messageId: assistantMsgId,
+          sessionId: session.id,
+          chunk: token
+        });
+      };
+    };
 
     try {
       let iterations = 0;
+      let hitStepLimit = false;
       const maxAgentSteps = mode === 'agent' ? 6 : 3;
 
       while (iterations < maxAgentSteps) {
@@ -1522,15 +1552,7 @@ class SidebarProvider {
           maxTokens: profile.settings.maxTokens,
           stream: profile.settings.streamResponses,
           signal: abortController.signal,
-          onToken: (token) => {
-            accumulatedText += token;
-            this.postMessage({
-              type: 'streamChunk',
-              messageId: assistantMsgId,
-              sessionId: session.id,
-              chunk: token
-            });
-          }
+          onToken: createTokenEmitter()
         });
 
         if (!result.toolCalls || result.toolCalls.length === 0) {
@@ -1539,6 +1561,10 @@ class SidebarProvider {
               'The response reached Ollama’s output-token limit and may be incomplete. Increase Chat max tokens in Models settings or ask for a shorter response.';
           }
           break;
+        }
+
+        if (iterations >= maxAgentSteps) {
+          hitStepLimit = true;
         }
 
         llmMessages.push({
@@ -1619,6 +1645,26 @@ class SidebarProvider {
             content: String(toolOutput)
           });
         }
+      }
+
+      if (hitStepLimit && !abortController.signal.aborted) {
+        await this._llm.chat({
+          modelConfig: chatModel,
+          messages: [
+            ...llmMessages,
+            {
+              role: 'system',
+              content:
+                'You have reached the maximum number of tool calls for this turn. Using the tool results already gathered above, provide your complete final answer now. Do not say you will check or search for anything else.'
+            }
+          ],
+          tools: [],
+          temperature: profile.settings.temperature,
+          maxTokens: profile.settings.maxTokens,
+          stream: profile.settings.streamResponses,
+          signal: abortController.signal,
+          onToken: createTokenEmitter()
+        });
       }
 
       const finalMsg = {

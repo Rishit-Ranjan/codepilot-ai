@@ -1972,6 +1972,12 @@
                 <path d="M9.5 3.5l3 3M2.5 13.5l3.2-.7 7.8-7.8a1.4 1.4 0 0 0-2-2l-7.8 7.8z"/>
               </svg>
             </button>` : ''}
+            <button class="cp-msg-action-btn" data-copy-msg="${escapeHtml(m.id)}" title="Copy message" aria-label="Copy message">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="5" width="8" height="8" rx="1.5"/>
+                <path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/>
+              </svg>
+            </button>
             <button class="cp-msg-action-btn" data-share-msg="${escapeHtml(m.id)}" title="Share / copy message" aria-label="Share or copy message">
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="3.5" r="1.8"/>
@@ -2044,10 +2050,11 @@
         });
       });
     });
-    chatMessagesEl.querySelectorAll('button[data-share-msg]').forEach((btn) => {
+    chatMessagesEl.querySelectorAll('button[data-copy-msg], button[data-share-msg]').forEach((btn) => {
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        const message = activeSession?.messages?.find((item) => item.id === btn.dataset.shareMsg);
+        const messageId = btn.dataset.copyMsg || btn.dataset.shareMsg;
+        const message = activeSession?.messages?.find((item) => item.id === messageId);
         const text = String(message?.content || '').trim();
         if (!text) return;
         try {

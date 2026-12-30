@@ -172,6 +172,14 @@ class SidebarProvider {
     webviewView.webview.html = this._getHtml(webviewView.webview);
 
     webviewView.webview.onDidReceiveMessage((msg) => this._handleMessage(msg));
+    this._warmUpActiveChatModel();
+  }
+
+  _warmUpActiveChatModel() {
+    const chatModel = this._config?.getModelForRole?.('chat');
+    if (chatModel && typeof this._llm?.warmUpModel === 'function') {
+      Promise.resolve(this._llm.warmUpModel(chatModel)).catch(() => {});
+    }
   }
 
   postMessage(payload) {
@@ -407,6 +415,7 @@ class SidebarProvider {
         case 'setRoleModel':
           await this._config.setRoleModel(msg.role, msg.modelId, msg.modelSlug);
           await this.pushFullState();
+          if (msg.role === 'chat') this._warmUpActiveChatModel();
           break;
 
         case 'testModel':

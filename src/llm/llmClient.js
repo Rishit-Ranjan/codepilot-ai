@@ -10,6 +10,53 @@ class LLMClient {
    */
   constructor(secretManager) {
     this._secrets = secretManager;
+    this._lastWarmUp = new Map();
+  }
+
+  /**
+   * Best-effort pre-warm / keep-alive ping for local providers (Ollama, LM Studio).
+   * Loads the model into VRAM before the user hits Enter. Never throws.
+   * @param {Object} modelConfig
+   * @returns {Promise<boolean>}
+   */
+  async warmUpModel(modelConfig) {
+    if (!modelConfig) return false;
+    const provider = String(modelConfig.provider || '').toLowerCase();
+    if (provider !== 'ollama' && provider !== 'lmstudio') return false;
+    if (provider === 'ollama' && !modelConfig.model) return false;
+
+    const baseUrl = (modelConfig.apiBase || this._getDefaultBaseUrl(provider)).replace(/\/+$/, '');
+    const cacheKey = `${provider}:${baseUrl}:${modelConfig.model || ''}`;
+    const now = Date.now();
+    const last = this._lastWarmUp.get(cacheKey) || 0;
+    if (now - last < 60_000) return false;
+    this._lastWarmUp.set(cacheKey, now);
+
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(5000)
+      : undefined;
+
+    try {
+      if (provider === 'ollama') {
+        const nativeBaseUrl = baseUrl.replace(/\/v1$/i, '');
+        const res = await fetch(`${nativeBaseUrl}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: modelConfig.model,
+            messages: [],
+            keep_alive: '10m',
+            stream: false
+          }),
+          signal
+        });
+        return res.ok;
+      }
+      const res = await fetch(`${baseUrl}/models`, { method: 'GET', signal });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
   }
 
   async _resolveApiKey(modelConfig, suppliedApiKey = '') {

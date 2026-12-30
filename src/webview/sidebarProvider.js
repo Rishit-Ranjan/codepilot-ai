@@ -1594,13 +1594,24 @@ class SidebarProvider {
           }))
         });
 
-        for (const tc of result.toolCalls) {
+        const readOnlyToolNames = new Set(
+          (this._tools.getReadOnlySchemas?.() || [])
+            .map((t) => t?.function?.name || t?.name)
+            .filter(Boolean)
+        );
+        const toolResults = new Array(result.toolCalls.length);
+        const parallelJobs = [];
+        const sequentialIndices = [];
+
+        for (let i = 0; i < result.toolCalls.length; i++) {
+          const tc = result.toolCalls[i];
           if (!allowedToolNames.has(tc.name)) {
-            llmMessages.push({
-              role: 'tool',
-              tool_call_id: tc.id,
-              content: `Tool "${tc.name}" is not available in ${mode.toUpperCase()} mode.`
-            });
+            toolResults[i] = {
+              tc,
+              skipped: true,
+              approved: false,
+              output: `Tool "${tc.name}" is not available in ${mode.toUpperCase()} mode.`
+            };
             continue;
           }
           const mcpTool = mode === 'agent' ? this._mcp?.getTool(tc.name) : null;
@@ -1608,6 +1619,37 @@ class SidebarProvider {
           if (!mcpTool && perm === 'automatic' && this._tools.requiresApproval?.(tc.name, tc.arguments)) {
             perm = 'ask_first';
           }
+          const canRunParallel =
+            !mcpTool && perm === 'automatic' && readOnlyToolNames.has(tc.name);
+          if (canRunParallel) {
+            parallelJobs.push(
+              (async () => {
+                let output = '';
+                try {
+                  output = await this._tools.execute(tc.name, tc.arguments);
+                } catch (toolErr) {
+                  output = `Tool error: ${toolErr.message}`;
+                }
+                toolResults[i] = { tc, skipped: false, approved: true, output };
+              })()
+            );
+          } else {
+            sequentialIndices.push({ index: i, mcpTool, perm });
+          }
+        }
+
+        if (parallelJobs.length > 0) {
+          await Promise.all(parallelJobs);
+        }
+
+        for (const { index: i, mcpTool, perm } of sequentialIndices) {
+          const tc = result.toolCalls[i];
+          if (abortController.signal.aborted) {
+            const abortError = new Error('Generation stopped.');
+            abortError.name = 'AbortError';
+            throw abortError;
+          }
+
           let approved = perm === 'automatic';
           if (perm === 'ask_first') {
             approved = await this._requestToolApproval(
@@ -1649,25 +1691,30 @@ class SidebarProvider {
               toolOutput = `Tool error: ${toolErr.message}`;
             }
           }
+          toolResults[i] = { tc, skipped: false, approved, output: toolOutput };
+        }
 
-          if (abortController.signal.aborted) {
-            const abortError = new Error('Generation stopped.');
-            abortError.name = 'AbortError';
-            throw abortError;
+        if (abortController.signal.aborted) {
+          const abortError = new Error('Generation stopped.');
+          abortError.name = 'AbortError';
+          throw abortError;
+        }
+
+        for (const entry of toolResults) {
+          if (!entry) continue;
+          if (!entry.skipped) {
+            this.postMessage({
+              type: 'toolResultNotice',
+              messageId: assistantMsgId,
+              toolName: entry.tc.name,
+              approved: entry.approved,
+              preview: String(entry.output).slice(0, 240)
+            });
           }
-
-          this.postMessage({
-            type: 'toolResultNotice',
-            messageId: assistantMsgId,
-            toolName: tc.name,
-            approved,
-            preview: String(toolOutput).slice(0, 240)
-          });
-
           llmMessages.push({
             role: 'tool',
-            tool_call_id: tc.id,
-            content: String(toolOutput)
+            tool_call_id: entry.tc.id,
+            content: String(entry.output)
           });
         }
       }

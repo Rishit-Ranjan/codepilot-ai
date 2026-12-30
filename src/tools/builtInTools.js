@@ -473,7 +473,7 @@ class BuiltInToolsRunner {
 
         if (Array.isArray(uris)) {
           const skipExt = /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|pdf|zip|tar|gz|vsix|exe|dll|so|dylib|bin|mp4|webm|mp3|wav)$/i;
-          const concurrency = Math.min(12, uris.length);
+          const concurrency = Math.min(8, uris.length);
           let nextIndex = 0;
 
           const scanFile = async () => {

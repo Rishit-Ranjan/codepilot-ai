@@ -1835,7 +1835,9 @@
         continue;
       }
       const heading = line.match(/^(#{1,6})\s+(.+)$/);
-      if (heading) {
+      if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        output.push('<hr class="cp-md-hr" style="border:0;border-top:1px solid var(--vscode-panel-border, rgba(128,128,128,0.35));margin:10px 0;"/>');
+      } else if (heading) {
         const level = heading[1].length;
         output.push(`<div class="cp-heading cp-heading-${level}">${formatLine(heading[2])}</div>`);
       } else {

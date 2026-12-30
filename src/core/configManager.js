@@ -550,6 +550,7 @@ class ConfigManager {
       ...modelInput,
       id,
       secretKeyId,
+      autodetect: Boolean(modelInput.autodetect),
       completionOptions: normalizeCompletionOptions(
         modelInput.completionOptions,
         modelInput.provider

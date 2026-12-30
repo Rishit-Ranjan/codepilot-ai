@@ -3164,6 +3164,7 @@
     modelModalProvider = provider;
     modelModalExisting = existing;
     modelModalDefaultRole = defaultRole;
+    modelAutodetectEnabled = Boolean(existing?.autodetect);
     invalidateModelCatalog();
     updateModelCatalogHint(provider);
     updateModelIdPlaceholder(provider);
@@ -3386,6 +3387,7 @@
       provider,
       model: document.getElementById('field-model-slug').value.trim(),
       apiBase: document.getElementById('field-model-base').value.trim(),
+      autodetect: modelAutodetectEnabled,
       requiresApiKey: PROVIDER_DEFAULTS[provider]?.needsKey !== false,
       roles: roles.length > 0 ? roles : ['chat'],
       completionOptions: {
@@ -3728,9 +3730,12 @@
         const prov = msg.provider;
         if (!prov) break;
         if (msg.error || !Array.isArray(msg.models)) {
-          // On error keep existing cache (or mark done so we don't loop forever)
+          // On error, apply a 30s cooldown so offline providers don't re-fire on every render
           if (pickerModelsCache[prov] && pickerModelsCache[prov].models === null) {
-            pickerModelsCache[prov].models = []; // mark done (empty = fallback to defaults)
+            pickerModelsCache[prov] = {
+              ts: Math.max(0, Date.now() - (PICKER_CACHE_TTL_MS - 30_000)),
+              models: []
+            };
           }
           break;
         }

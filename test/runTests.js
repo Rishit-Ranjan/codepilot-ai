@@ -67,6 +67,7 @@ async function testMcpApprovalRouting() {
       settings: { streamResponses: true, temperature: 0.2, maxTokens: 128 }
     })
   };
+  provider._vscode = { workspace: { workspaceFolders: [] } };
   provider._contextProviders = { resolveAttachments: async () => [] };
   provider._tools = {
     getEnabledSchemas: () => [],

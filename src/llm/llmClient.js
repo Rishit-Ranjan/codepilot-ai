@@ -800,7 +800,9 @@ class LLMClient {
       modelsById.set(id, model);
     }
 
-    return [...modelsById.values()].slice(0, 1000);
+    const allModels = [...modelsById.values()];
+    const filtered = role ? allModels.filter((model) => model.roles.includes(role)) : allModels;
+    return filtered.slice(0, 1000);
   }
 
   /**

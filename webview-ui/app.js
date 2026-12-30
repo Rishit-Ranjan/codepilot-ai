@@ -765,7 +765,7 @@
     }
 
     menuContext.classList.remove('hidden');
-    setContextMenuSelection(0, true);
+    setContextMenuSelection(0, false);
   }
 
   function getInlineMentionMatch(inputEl) {
@@ -807,7 +807,7 @@
     contextMenuHeader.classList.add('hidden');
     renderContextProvidersRoot('');
     menuContext.classList.remove('hidden');
-    setContextMenuSelection(0, true);
+    setContextMenuSelection(0, false);
   }
 
   function closeContextMenu() {
@@ -931,7 +931,7 @@
         event.key === 'ArrowDown' ? 1 : -1,
         isMenuItem
       );
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter' || event.key === 'Tab') {
       event.preventDefault();
       activateContextMenuSelection();
     }

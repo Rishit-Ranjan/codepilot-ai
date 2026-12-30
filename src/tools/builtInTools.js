@@ -81,12 +81,13 @@ const TOOL_SCHEMAS = [
     type: 'function',
     function: {
       name: 'file_glob_search',
-      description: 'Search for workspace files matching a glob pattern, respecting .gitignore rules.',
+      description: 'Search for workspace files matching a glob pattern (BFS shallowest-first), respecting .gitignore rules.',
       parameters: {
         type: 'object',
         properties: {
           pattern: { type: 'string', description: 'Glob pattern, e.g. **/*.js' },
           exclude: { type: 'string', description: 'Optional extra glob pattern to exclude' },
+          maxDepth: { type: 'number', description: 'Optional max directory depth from workspace root (1 = root files only, 2 = root + 1 subfolder level)' },
           maxResults: { type: 'number', description: 'Maximum files to return (default: 100, max: 500)' }
         },
         required: ['pattern']
@@ -428,8 +429,11 @@ class BuiltInToolsRunner {
           excludeGlob,
           1000
         );
+        const rawMaxDepth = Number(args.maxDepth);
+        const maxDepth = Number.isInteger(rawMaxDepth) && rawMaxDepth > 0 ? rawMaxDepth : null;
         const relPaths = uris
           .map((u) => path.relative(root, u.fsPath).replace(/\\/g, '/'))
+          .filter((p) => maxDepth === null || p.split('/').length <= maxDepth)
           .sort((a, b) => {
             const depthDiff = a.split('/').length - b.split('/').length;
             return depthDiff !== 0 ? depthDiff : a.localeCompare(b);

@@ -101,11 +101,13 @@ export function createContextState(options = {}) {
     ? Number(options.reservedOutputTokens)
     : Math.min(1500, Math.floor(tokenBudget * 0.25));
 
+  const rawMaxDepth = Number(options.maxDepth);
   return {
     tokenBudget,
     reservedOutputTokens,
     maxFilesPerBatch: Number(options.maxFilesPerBatch) > 0 ? Number(options.maxFilesPerBatch) : 5,
     maxIterations: Number(options.maxIterations) > 0 ? Number(options.maxIterations) : 4,
+    maxDepth: Number.isInteger(rawMaxDepth) && rawMaxDepth >= 0 ? rawMaxDepth : Infinity,
     activeFiles: [],
     relevantFindings: [],
     investigatedFiles: new Set(),
@@ -143,6 +145,10 @@ function takeNextBatch(state) {
   while (state.pendingFiles.length > 0 && batch.length < state.maxFilesPerBatch) {
     const candidate = state.pendingFiles.shift();
     if (!candidate || !candidate.filePath || state.investigatedFiles.has(candidate.filePath)) {
+      continue;
+    }
+    const depth = Number.isFinite(candidate.depth) ? candidate.depth : 0;
+    if (depth > state.maxDepth) {
       continue;
     }
     const cost = estimateTokens(candidate.content || '') + 32;
@@ -245,7 +251,8 @@ export class SmartContextEngine {
     const state = createContextState({
       tokenBudget,
       maxFilesPerBatch,
-      maxIterations
+      maxIterations,
+      maxDepth: options.maxDepth
     });
 
     if (!this._indexer || !query || !query.trim()) {
@@ -266,7 +273,10 @@ export class SmartContextEngine {
       })
       : this._indexer.searchCodebase(query, maxCandidates);
 
-    state.pendingFiles = Array.isArray(hits) ? [...hits] : [];
+    // BFS queue: seed initial candidates at depth 0.
+    state.pendingFiles = Array.isArray(hits)
+      ? hits.map((hit) => ({ ...hit, depth: Number.isFinite(hit.depth) ? hit.depth : 0 }))
+      : [];
 
     while (state.pendingFiles.length > 0 && state.iterations < state.maxIterations) {
       if (signal?.aborted) break;

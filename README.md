@@ -102,19 +102,33 @@ Other CLIs are not integrated yet; their command-line and streaming interfaces m
 
 ## Smart Control
 
-CodePilot Coder features Smart Control, allowing the assistant to perform actions directly within your workspace using built-in tools. When enabled, the model can:
+CodePilot Coder includes Smart Control, which governs how the assistant uses built-in workspace tools across **Chat**, **Plan**, and **Agent** modes. Every tool is assigned one of three configurable permission levels in the active profile:
 
-* Read Files: Access and analyze existing workspace files.
-* Create Files: Generate new files based on your requirements.
-* Edit Files: Apply targeted code changes or refactors directly to your source files.
-* Run Terminal Commands: Execute commands in your workspace directory.
+- **Automatic**: Runs without prompting (read-only operations such as `read_file`, `grep_search`, and `codebase_search`).
+- **Ask First**: Requires explicit approval in chat before execution (e.g., `create_new_file`, `edit_existing_file`, `run_terminal_command`, `read_currently_open_file`, and `fetch_url`).
+- **Excluded**: Disabled and never exposed to the model (e.g., `create_rule_block` and `search_web` by default).
 
-Security & Permissions
-To ensure safety, tool usage is governed by permission levels:
-- Automatic: Tools that perform read-only operations (e.g., read_file) run automatically to provide context.
-- Ask First: Tools that modify your workspace (e.g., edit_existing_file, create_new_file) require your explicit approval before execution.
+### Built-in Tools & Default Permissions
 
-*Note: Always review suggested edits in the chat interface before approving them. CodePilot AI does not run in a sandboxed environment; tool execution has the same permissions as your VS Code instance.*
+| Tool                       | Description                                                | Default Permission |
+| -------------------------- | ---------------------------------------------------------- | ------------------ |
+| `read_file`                | View the contents of an existing workspace file            | Automatic          |
+| `file_glob_search`         | Find files recursively using glob patterns                 | Automatic          |
+| `grep_search`              | Search workspace files for text or regex matches           | Automatic          |
+| `view_diff`                | View the current Git diff of working changes               | Automatic          |
+| `ls`                       | List files and folders in a workspace directory            | Automatic          |
+| `view_problems`            | Inspect active compiler, linter, and diagnostics           | Automatic          |
+| `codebase_search`          | Search the local indexed `@codebase`                       | Automatic          |
+| `read_terminal`            | List open integrated terminal names                        | Automatic          |
+| `read_currently_open_file` | Read the currently active open file in the editor          | Ask First          |
+| `create_new_file`          | Create a new file in the workspace                         | Ask First          |
+| `edit_existing_file`       | Modify an existing file by replacing targeted code blocks  | Ask First          |
+| `run_terminal_command`     | Run a terminal command in the workspace directory          | Ask First          |
+| `fetch_url`                | Fetch readable text from an external HTTP/HTTPS URL        | Ask First          |
+| `create_rule_block`        | Create a reusable rule for future prompts                  | Excluded           |
+| `search_web`               | Search the web for documentation or error references       | Excluded           |
+
+> **Note:** Always review suggested edits and commands in chat before approving them. CodePilot Coder does not run in a sandboxed environment; tool execution has the same permissions as your VS Code instance. In addition, MCP server tool calls always require explicit approval in **Agent** mode regardless of built-in tool permission settings.
 
 ## Configure Models
 

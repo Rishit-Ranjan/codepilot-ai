@@ -81,11 +81,13 @@ const TOOL_SCHEMAS = [
     type: 'function',
     function: {
       name: 'file_glob_search',
-      description: 'Search for workspace files matching a glob pattern.',
+      description: 'Search for workspace files matching a glob pattern, respecting .gitignore rules.',
       parameters: {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: 'Glob pattern, e.g. **/*.js' }
+          pattern: { type: 'string', description: 'Glob pattern, e.g. **/*.js' },
+          exclude: { type: 'string', description: 'Optional extra glob pattern to exclude' },
+          maxResults: { type: 'number', description: 'Maximum files to return (default: 100, max: 500)' }
         },
         required: ['pattern']
       }
@@ -390,12 +392,52 @@ class BuiltInToolsRunner {
 
       case 'file_glob_search': {
         const { root } = await this._resolveSafePath('.');
+        const maxResults = Math.min(500, Math.max(1, Number(args.maxResults) || 100));
+        const excludes = new Set(['**/node_modules/**', '**/.git/**']);
+        const gitignorePath = path.join(root, '.gitignore');
+        if (fs.existsSync(gitignorePath)) {
+          try {
+            const raw = await fs.promises.readFile(gitignorePath, 'utf8');
+            for (const line of raw.split(/\r?\n/)) {
+              const entry = line.trim();
+              if (!entry || entry.startsWith('#') || entry.startsWith('!')) continue;
+              const isAnchored = entry.startsWith('/');
+              const normalized = entry.replace(/^\/+/, '').replace(/\\/g, '/');
+              if (!normalized) continue;
+              if (normalized.endsWith('/')) {
+                const dir = normalized.replace(/\/+$/, '');
+                excludes.add(isAnchored ? `${dir}/**` : `**/${dir}/**`);
+              } else if (normalized.includes('/')) {
+                excludes.add(isAnchored ? normalized : `**/${normalized}`);
+              } else {
+                excludes.add(isAnchored ? normalized : `**/${normalized}`);
+                excludes.add(isAnchored ? `${normalized}/**` : `**/${normalized}/**`);
+              }
+            }
+          } catch (_) {
+            // Ignore unreadable .gitignore
+          }
+        }
+        if (args.exclude && String(args.exclude).trim()) {
+          excludes.add(String(args.exclude).trim());
+        }
+        const excludeList = [...excludes];
+        const excludeGlob = excludeList.length === 1 ? excludeList[0] : `{${excludeList.join(',')}}`;
         const uris = await this._vscode.workspace.findFiles(
           args.pattern || '**/*',
-          '{**/node_modules/**,**/.git/**}',
-          100
+          excludeGlob,
+          1000
         );
-        return uris.map((u) => path.relative(root, u.fsPath).replace(/\\/g, '/')).join('\n') || 'No matches.';
+        const relPaths = uris
+          .map((u) => path.relative(root, u.fsPath).replace(/\\/g, '/'))
+          .sort((a, b) => {
+            const depthDiff = a.split('/').length - b.split('/').length;
+            return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
+          });
+        if (relPaths.length === 0) return 'No matches.';
+        const shown = relPaths.slice(0, maxResults);
+        const remaining = relPaths.length - shown.length;
+        return shown.join('\n') + (remaining > 0 ? `\n... and ${remaining} more match${remaining === 1 ? '' : 'es'}` : '');
       }
 
       case 'grep_search': {

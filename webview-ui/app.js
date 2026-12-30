@@ -3940,11 +3940,21 @@
       case 'toolResultNotice': {
         const container = chatMessagesEl.querySelector(`[data-msg-id="${msg.messageId}"]`);
         if (container) {
-          const note = document.createElement('div');
-          note.className = 'cp-muted';
-          note.style.marginTop = '4px';
-          note.textContent = `Tool ${msg.toolName}: ${msg.approved ? 'executed' : 'denied'}`;
-          container.appendChild(note);
+          let strip = container.querySelector('.cp-tool-activity-strip');
+          if (!strip) {
+            strip = document.createElement('div');
+            strip.className = 'cp-tool-activity-strip';
+            strip.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px 0;';
+            const meta = container.querySelector('.cp-msg-meta');
+            if (meta?.nextSibling) container.insertBefore(strip, meta.nextSibling);
+            else container.appendChild(strip);
+          }
+          const badge = document.createElement('span');
+          badge.style.cssText =
+            'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--vscode-panel-border, rgba(128,128,128,0.35));background:var(--vscode-editor-inactiveSelectionBackground, rgba(128,128,128,0.12));opacity:0.9;';
+          badge.textContent = `${msg.approved ? '✓' : '✕'} ${msg.toolName}`;
+          badge.title = `Tool ${msg.toolName}: ${msg.approved ? 'executed' : 'denied'}`;
+          strip.appendChild(badge);
         }
         break;
       }

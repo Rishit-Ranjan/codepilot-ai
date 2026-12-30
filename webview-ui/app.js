@@ -1937,8 +1937,24 @@
             }).join('')}</div>`
           : '';
         const canRegenerate = m.role === 'assistant' && !m.isPending && !hasActiveStream;
+        const canRevertCheckpoint =
+          m.role === 'assistant' &&
+          !m.isPending &&
+          !hasActiveStream &&
+          m.checkpoint &&
+          m.checkpoint.fileCount > 0 &&
+          !m.checkpoint.reverted;
+        const checkpointTitle = m.checkpoint
+          ? `Revert ${m.checkpoint.fileCount} file${m.checkpoint.fileCount === 1 ? '' : 's'} changed in this turn: ${(m.checkpoint.files || []).join(', ')}`
+          : '';
         const actionButtons = m.isPending ? '' : `
           <div class="cp-msg-actions" role="group" aria-label="Message actions">
+            ${canRevertCheckpoint ? `<button class="cp-msg-action-btn" data-revert-checkpoint="${escapeHtml(m.id)}" title="${escapeHtml(checkpointTitle)}" aria-label="Revert file changes from this turn">
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 7h7a3.5 3.5 0 1 1 0 7H7"/>
+                <path d="M6 4L3 7l3 3"/>
+              </svg>
+            </button>` : ''}
             ${canRegenerate ? `<button class="cp-msg-action-btn" data-regen-msg="${escapeHtml(m.id)}" title="Regenerate response" aria-label="Regenerate response">
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/>
@@ -1979,7 +1995,7 @@
               <div class="cp-msg-meta">
                 <strong>${badge}</strong>
                 <span style="display:inline-flex;align-items:center;gap:6px;">
-                  <span>${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
+                  <span>${m.checkpoint?.reverted ? '<span class="cp-queued-label">Reverted</span> ' : ''}${status ? `<span class="cp-queued-label">${escapeHtml(status)}</span> ` : ''}${chips}</span>
                 </span>
               </div>
               <div class="cp-msg-body">${renderMarkdown(m.content || '')}${imageMarkup}${videoMarkup}</div>
@@ -2049,6 +2065,17 @@
         } catch {
           showErrorToast('Could not copy message.');
         }
+      });
+    });
+    chatMessagesEl.querySelectorAll('button[data-revert-checkpoint]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeSession?.id) return;
+        vscode.postMessage({
+          type: 'revertCheckpoint',
+          sessionId: activeSession.id,
+          messageId: btn.dataset.revertCheckpoint
+        });
       });
     });
     chatMessagesEl.querySelectorAll('button[data-regen-msg]').forEach((btn) => {
@@ -3842,6 +3869,17 @@
         if (msg.aborted) showToast('Generation stopped.');
         if (msg.warning) showToast(msg.warning);
         if (msg.error) showErrorToast(msg.error);
+        break;
+      }
+
+      case 'checkpointReverted': {
+        if (msg.success) {
+          const count = msg.restoredCount || 0;
+          showToast(`Reverted ${count} file${count === 1 ? '' : 's'} from this turn.`);
+          if (msg.warning) showToast(msg.warning);
+        } else {
+          showErrorToast(msg.error || 'Could not revert checkpoint.');
+        }
         break;
       }
 

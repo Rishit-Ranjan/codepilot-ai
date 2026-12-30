@@ -1,9 +1,9 @@
 'use strict';
 
-import { readFileSync } from 'fs';
+import { existsSync, promises as fsPromises, readFileSync } from 'fs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { extname, join, resolve } from 'path';
+import { dirname, extname, join, resolve, sep } from 'path';
 import { Buffer } from 'buffer';
 import { CONTEXT_PROVIDERS } from '../context/contextProviders.js';
 import { SmartContextEngine } from '../context/smartContextEngine.js';
@@ -161,6 +161,7 @@ class SidebarProvider {
     this._reindexPromise = null;
     this._reindexRoot = '';
     this._pendingApprovals = new Map();
+    this._turnCheckpoints = new Map(); // assistantMsgId -> { sessionId, workspaceRoot, files: Map, reverted }
   }
 
   resolveWebviewView(webviewView) {
@@ -370,6 +371,10 @@ class SidebarProvider {
         case 'deleteMessage':
           await this._sessions.deleteMessage(msg.sessionId, msg.messageId);
           await this.pushFullState();
+          break;
+
+        case 'revertCheckpoint':
+          await this._revertCheckpoint(msg);
           break;
 
         case 'regenerateMessage': {
@@ -1509,6 +1514,8 @@ class SidebarProvider {
       }
     }
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
+    const turnSnapshots = new Map();
+    const checkpointWorkspaceRoot = this._vscode?.workspace?.workspaceFolders?.[0]?.uri?.fsPath || '';
     let accumulatedText = '';
     let outputLimitWarning = '';
     const createTokenEmitter = () => {
@@ -1619,11 +1626,20 @@ class SidebarProvider {
           if (!approved) {
             toolOutput = `User denied execution of tool "${tc.name}".`;
           } else {
+            const isFileMutation =
+              !mcpTool && (tc.name === 'edit_existing_file' || tc.name === 'create_new_file') && tc.arguments?.path;
+            const relPath = isFileMutation ? String(tc.arguments.path) : '';
+            const pendingSnapshot = isFileMutation && !turnSnapshots.has(relPath)
+              ? await this._captureFileSnapshot(checkpointWorkspaceRoot, relPath)
+              : null;
             try {
               toolOutput = mcpTool
                 ? await this._mcp.callTool(tc.name, tc.arguments, mcpTool)
                 : await this._tools.execute(tc.name, tc.arguments);
-              if (!mcpTool && (tc.name === 'edit_existing_file' || tc.name === 'create_new_file') && tc.arguments?.path) {
+              if (pendingSnapshot) {
+                turnSnapshots.set(pendingSnapshot.relPath, pendingSnapshot);
+              }
+              if (isFileMutation) {
                 const verification = await this._verifyEditedFile(tc.arguments.path);
                 if (verification) {
                   toolOutput = `${toolOutput}\n${verification}`;
@@ -1676,12 +1692,19 @@ class SidebarProvider {
         });
       }
 
+      const checkpointMeta = this._saveTurnCheckpoint(
+        assistantMsgId,
+        session.id,
+        checkpointWorkspaceRoot,
+        turnSnapshots
+      );
       const finalMsg = {
         id: assistantMsgId,
         role: 'assistant',
         content: accumulatedText || '(No response text)',
         modelTitle: displayModelTitle,
         timestamp: Date.now(),
+        ...(checkpointMeta ? { checkpoint: checkpointMeta } : {}),
         ...(outputLimitWarning ? { incomplete: true } : {})
       };
       await this._sessions.appendMessage(session.id, finalMsg);
@@ -1694,13 +1717,20 @@ class SidebarProvider {
       });
     } catch (err) {
       if (abortController.signal.aborted || err.name === 'AbortError') {
-        const partialMessage = accumulatedText.trim()
+        const partialCheckpoint = this._saveTurnCheckpoint(
+          assistantMsgId,
+          session.id,
+          checkpointWorkspaceRoot,
+          turnSnapshots
+        );
+        const partialMessage = accumulatedText.trim() || partialCheckpoint
           ? {
               id: assistantMsgId,
               role: 'assistant',
               content: accumulatedText,
               modelTitle: chatModel.title,
               timestamp: Date.now(),
+              ...(partialCheckpoint ? { checkpoint: partialCheckpoint } : {}),
               interrupted: true
             }
           : null;
@@ -1740,6 +1770,114 @@ class SidebarProvider {
     } finally {
       releaseAbortController();
     }
+  }
+
+  async _captureFileSnapshot(workspaceRoot, relPath) {
+    if (!workspaceRoot || !relPath) return null;
+    const normalizedRoot = resolve(workspaceRoot);
+    const fullPath = resolve(normalizedRoot, relPath);
+    if (fullPath !== normalizedRoot && !fullPath.startsWith(normalizedRoot + sep)) return null;
+    try {
+      if (!existsSync(fullPath)) {
+        return { relPath, existed: false, content: '' };
+      }
+      const content = await fsPromises.readFile(fullPath, 'utf8');
+      return { relPath, existed: true, content };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _saveTurnCheckpoint(assistantMsgId, sessionId, workspaceRoot, snapshots) {
+    if (!workspaceRoot || !snapshots || snapshots.size === 0) return null;
+    this._turnCheckpoints.set(assistantMsgId, {
+      sessionId,
+      workspaceRoot,
+      files: new Map(snapshots),
+      reverted: false
+    });
+    // Cap retained checkpoints to keep memory bounded.
+    while (this._turnCheckpoints.size > 30) {
+      const oldestKey = this._turnCheckpoints.keys().next().value;
+      this._turnCheckpoints.delete(oldestKey);
+    }
+    return {
+      fileCount: snapshots.size,
+      files: Array.from(snapshots.keys()),
+      reverted: false
+    };
+  }
+
+  async _revertCheckpoint(msg) {
+    const messageId = msg?.messageId;
+    const checkpoint = messageId ? this._turnCheckpoints.get(messageId) : null;
+    if (!checkpoint) {
+      this.postMessage({
+        type: 'checkpointReverted',
+        success: false,
+        messageId,
+        error: 'Checkpoint is no longer available (checkpoints are kept for the current session).'
+      });
+      return;
+    }
+    if (checkpoint.reverted) {
+      this.postMessage({
+        type: 'checkpointReverted',
+        success: false,
+        messageId,
+        error: 'This turn checkpoint has already been reverted.'
+      });
+      return;
+    }
+
+    const normalizedRoot = resolve(checkpoint.workspaceRoot);
+    const restored = [];
+    const errors = [];
+    for (const [relPath, snap] of checkpoint.files.entries()) {
+      const fullPath = resolve(normalizedRoot, relPath);
+      if (fullPath !== normalizedRoot && !fullPath.startsWith(normalizedRoot + sep)) {
+        errors.push(`${relPath}: outside workspace root`);
+        continue;
+      }
+      try {
+        if (snap.existed) {
+          await fsPromises.mkdir(dirname(fullPath), { recursive: true });
+          await fsPromises.writeFile(fullPath, snap.content, 'utf8');
+        } else if (existsSync(fullPath)) {
+          await fsPromises.unlink(fullPath);
+        }
+        restored.push(relPath);
+      } catch (err) {
+        errors.push(`${relPath}: ${err.message}`);
+      }
+    }
+
+    if (errors.length > 0 && restored.length === 0) {
+      this.postMessage({
+        type: 'checkpointReverted',
+        success: false,
+        messageId,
+        error: `Could not revert files: ${errors.join('; ')}`
+      });
+      return;
+    }
+
+    checkpoint.reverted = true;
+    const session = this._sessions?.getSession?.(msg.sessionId || checkpoint.sessionId);
+    const targetMsg = session?.messages?.find((item) => item.id === messageId);
+    if (targetMsg?.checkpoint) {
+      targetMsg.checkpoint.reverted = true;
+      await this._sessions._save?.();
+    }
+    await this.pushFullState();
+    this.postMessage({
+      type: 'checkpointReverted',
+      success: true,
+      messageId,
+      restoredCount: restored.length,
+      files: restored,
+      ...(errors.length > 0 ? { warning: `Some files failed to revert: ${errors.join('; ')}` } : {})
+    });
   }
 
   async _verifyEditedFile(relPath) {

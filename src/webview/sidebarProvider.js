@@ -1547,7 +1547,8 @@ class SidebarProvider {
           tool_calls: result.toolCalls.map((tc) => ({
             id: tc.id,
             type: 'function',
-            function: { name: tc.name, arguments: JSON.stringify(tc.arguments) }
+            function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {})
           }))
         });
 

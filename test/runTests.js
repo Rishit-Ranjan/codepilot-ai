@@ -950,7 +950,12 @@ async function run() {
           role: 'assistant',
           content: '',
           tool_calls: [
-            { id: 'gemini-call-1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } },
+            {
+              id: 'gemini-call-1',
+              type: 'function',
+              thoughtSignature: 'sig-abc-123',
+              function: { name: 'read_file', arguments: '{"path":"a.js"}' }
+            },
             { id: 'gemini-call-2', type: 'function', function: { name: 'read_file', arguments: '{"path":"b.js"}' } }
           ]
         },
@@ -962,9 +967,52 @@ async function run() {
     });
     assert.strictEqual(requestBody.contents[1].role, 'model');
     assert.deepStrictEqual(requestBody.contents[1].parts[0].functionCall.args, { path: 'a.js' });
+    assert.strictEqual(requestBody.contents[1].parts[0].thoughtSignature, 'sig-abc-123');
+    assert.strictEqual('thoughtSignature' in requestBody.contents[1].parts[1], false);
     assert.strictEqual(requestBody.contents[2].role, 'user');
     assert.strictEqual(requestBody.contents[2].parts.length, 2);
     assert.strictEqual(requestBody.contents[2].parts[1].functionResponse.name, 'read_file');
+
+    const prevGeminiFetch = global.fetch;
+    global.fetch = async () => ({
+      ok: true,
+      async json() {
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: { name: 'read_file', args: { path: 'first.js' } },
+                    thoughtSignature: 'returned-sig-1'
+                  },
+                  {
+                    functionCall: { name: 'read_file', args: { path: 'second.js' } }
+                  }
+                ]
+              }
+            }
+          ]
+        };
+      }
+    });
+    const geminiToolRes = await llmClient.chat({
+      modelConfig: {
+        title: 'Gemini',
+        provider: 'gemini',
+        model: 'gemini-test',
+        apiBase: 'https://generativelanguage.googleapis.com/v1beta',
+        requiresApiKey: true,
+        secretKeyId: keyId
+      },
+      messages: [{ role: 'user', content: 'Read files' }],
+      tools: toolSchema,
+      stream: false
+    });
+    global.fetch = prevGeminiFetch;
+    assert.strictEqual(geminiToolRes.toolCalls.length, 2);
+    assert.strictEqual(geminiToolRes.toolCalls[0].thoughtSignature, 'returned-sig-1');
+    assert.strictEqual(geminiToolRes.toolCalls[1].thoughtSignature, undefined);
 
     const ollamaNonStreaming = await llmClient.chat({
       modelConfig: {

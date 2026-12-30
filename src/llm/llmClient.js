@@ -588,12 +588,15 @@ class LLMClient {
         for (const toolCall of message.tool_calls) {
           const name = toolCall.function?.name || '';
           toolNames.set(toolCall.id, name);
-          parts.push({
+          const part = {
             functionCall: {
               name,
               args: safeJsonParse(toolCall.function?.arguments, {})
             }
-          });
+          };
+          const thoughtSignature = toolCall.thoughtSignature || toolCall.thought_signature;
+          if (thoughtSignature) part.thoughtSignature = thoughtSignature;
+          parts.push(part);
         }
         contents.push({ role: 'model', parts });
         lastWasToolResponse = false;
@@ -670,11 +673,14 @@ class LLMClient {
     for (const part of parts) {
       if (part.text) content += part.text;
       if (part.functionCall) {
-        toolCalls.push({
+        const call = {
           id: `call_${Date.now()}_${toolCalls.length}`,
           name: part.functionCall.name,
           arguments: part.functionCall.args || {}
-        });
+        };
+        const thoughtSignature = part.thoughtSignature || part.thought_signature;
+        if (thoughtSignature) call.thoughtSignature = thoughtSignature;
+        toolCalls.push(call);
       }
     }
     if (content && onToken) onToken(content);

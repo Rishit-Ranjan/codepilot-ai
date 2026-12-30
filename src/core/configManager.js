@@ -86,6 +86,11 @@ const DEFAULT_BUILTIN_TOOLS = [
     permission: 'automatic'
   },
   {
+    name: 'find_symbol',
+    description: 'Find workspace symbol definitions (functions, classes, methods) using the VS Code symbol provider.',
+    permission: 'automatic'
+  },
+  {
     name: 'read_terminal',
     description: 'List the open integrated terminal names. VS Code does not expose existing terminal scrollback to extensions.',
     permission: 'automatic'

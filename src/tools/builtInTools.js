@@ -95,11 +95,15 @@ const TOOL_SCHEMAS = [
     type: 'function',
     function: {
       name: 'grep_search',
-      description: 'Search for a text or regex pattern across workspace files.',
+      description: 'Search for an exact text or regex pattern across workspace files and return matching file paths with line numbers.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Text or regex to search for' }
+          query: { type: 'string', description: 'Text or regex pattern to search for' },
+          include: { type: 'string', description: 'Optional glob filter (e.g. "src/**/*.js")' },
+          isRegex: { type: 'boolean', description: 'Treat query as a regular expression (default: false)' },
+          caseSensitive: { type: 'boolean', description: 'Use case-sensitive matching (default: false)' },
+          maxResults: { type: 'number', description: 'Maximum matches to return (default: 30, max: 100)' }
         },
         required: ['query']
       }
@@ -206,6 +210,20 @@ const TOOL_SCHEMAS = [
         required: ['query']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_symbol',
+      description: 'Find workspace symbol definitions (functions, classes, methods, variables) using the VS Code symbol provider.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Symbol name or partial name to search for' }
+        },
+        required: ['query']
+      }
+    }
   }
 ];
 
@@ -239,7 +257,8 @@ class BuiltInToolsRunner {
       'view_diff',
       'read_currently_open_file',
       'view_problems',
-      'codebase_search'
+      'codebase_search',
+      'find_symbol'
     ]);
     return this.getEnabledSchemas().filter((schema) => readOnly.has(schema.function.name));
   }
@@ -381,13 +400,122 @@ class BuiltInToolsRunner {
 
       case 'grep_search': {
         const { root } = await this._resolveSafePath('.');
-        const hits = this._indexer.searchCodebase(String(args.query || ''), 12);
+        const query = String(args.query || '');
+        if (!query) return 'Search query cannot be empty.';
+        const maxResults = Math.min(100, Math.max(1, Number(args.maxResults) || 30));
+        const caseSensitive = Boolean(args.caseSensitive);
+        const isRegex = Boolean(args.isRegex);
+        let matcher;
+        if (isRegex) {
+          try {
+            matcher = new RegExp(query, caseSensitive ? '' : 'i');
+          } catch (err) {
+            return `Invalid regex pattern "${query}": ${err.message}`;
+          }
+        }
+        const needle = caseSensitive ? query : query.toLowerCase();
+        const matches = [];
+        let truncated = false;
+        const include = args.include ? String(args.include) : '**/*';
+        const uris = this._vscode.workspace?.findFiles
+          ? await this._vscode.workspace.findFiles(
+              include,
+              '{**/node_modules/**,**/.git/**,**/dist/**,**/out/**,**/build/**}',
+              500
+            )
+          : null;
+
+        if (Array.isArray(uris)) {
+          const skipExt = /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|pdf|zip|tar|gz|vsix|exe|dll|so|dylib|bin|mp4|webm|mp3|wav)$/i;
+          for (const uri of uris) {
+            if (matches.length >= maxResults) {
+              truncated = true;
+              break;
+            }
+            const filePath = uri.fsPath;
+            if (!filePath || skipExt.test(filePath)) continue;
+            let stat;
+            try {
+              stat = await fs.promises.stat(filePath);
+            } catch (_) {
+              continue;
+            }
+            if (!stat.isFile() || stat.size > 512 * 1024) continue;
+            let content;
+            try {
+              content = await fs.promises.readFile(filePath, 'utf8');
+            } catch (_) {
+              continue;
+            }
+            if (content.includes('\0')) continue;
+            const rel = path.relative(root, filePath).replace(/\\/g, '/');
+            const lines = content.split(/\r?\n/);
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const hit = matcher
+                ? matcher.test(line)
+                : (caseSensitive ? line : line.toLowerCase()).includes(needle);
+              if (!hit) continue;
+              matches.push(`${rel}:${i + 1}: ${line.trimEnd().slice(0, 240)}`);
+              if (matches.length >= maxResults) {
+                truncated = true;
+                break;
+              }
+            }
+          }
+          if (matches.length > 0) {
+            return matches.join('\n') + (truncated ? `\n... (truncated at ${maxResults} matches)` : '');
+          }
+          return `No matches found for "${query}" in ${path.basename(root)}.`;
+        }
+
+        const hits = this._indexer.searchCodebase(query, Math.min(maxResults, 12));
         if (hits.length > 0) {
           return hits
             .map((h) => `${h.filePath}:${h.startLine}-${h.endLine}\n${h.text.slice(0, 400)}`)
             .join('\n---\n');
         }
-        return `No matches found for "${args.query}" in ${path.basename(root)}.`;
+        return `No matches found for "${query}" in ${path.basename(root)}.`;
+      }
+
+      case 'find_symbol': {
+        const { root } = await this._resolveSafePath('.');
+        const query = String(args.query || '').trim();
+        if (!query) return 'Symbol query cannot be empty.';
+        const normalizedRoot = path.resolve(root);
+        try {
+          const symbols = await this._vscode.commands?.executeCommand?.(
+            'vscode.executeWorkspaceSymbolProvider',
+            query
+          );
+          if (Array.isArray(symbols) && symbols.length > 0) {
+            const results = [];
+            for (const symbol of symbols) {
+              const filePath = symbol?.location?.uri?.fsPath;
+              if (!filePath) continue;
+              const resolvedPath = path.resolve(filePath);
+              if (resolvedPath !== normalizedRoot && !resolvedPath.startsWith(normalizedRoot + path.sep)) {
+                continue;
+              }
+              const rel = path.relative(normalizedRoot, resolvedPath).replace(/\\/g, '/');
+              const line = (symbol.location.range?.start?.line ?? 0) + 1;
+              results.push(`${symbol.name} — ${rel}:${line}`);
+              if (results.length >= 25) break;
+            }
+            if (results.length > 0) {
+              return results.join('\n');
+            }
+          }
+        } catch (_) {
+          // Fall back to indexed codebase search below.
+        }
+        const hits = this._indexer?.searchCodebase?.(query, 10) || [];
+        if (hits.length > 0) {
+          return hits
+            .map((h) => `${h.filePath}:${h.startLine}-${h.endLine}\n${h.text.slice(0, 240)}`)
+            .join('\n---\n');
+        }
+        return `No symbols found matching "${query}" in ${path.basename(root)}.`;
       }
 
       case 'view_diff': {

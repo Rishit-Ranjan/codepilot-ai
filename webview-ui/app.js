@@ -3238,19 +3238,27 @@
     updateModelOptionFields(provider);
   });
 
+  let modelAutodetectEnabled = false;
   modelCatalogSelect.addEventListener('change', () => {
     const slugInput = document.getElementById('field-model-slug');
     if (modelCatalogSelect.value === '__autodetect__') {
+      modelAutodetectEnabled = true;
       slugInput.value = '';
       slugInput.classList.add('hidden');
       modelCatalogStatus.textContent = 'Autodetect enabled. The model picker will show all models currently available from this provider.';
     } else if (modelCatalogSelect.value === '__manual__') {
+      modelAutodetectEnabled = false;
       slugInput.classList.remove('hidden');
       slugInput.focus();
       modelCatalogStatus.textContent = 'Enter a specific model ID manually.';
     } else if (modelCatalogSelect.value) {
-      slugInput.value = modelCatalogSelect.value;
+      const selectedModel = modelCatalogSelect.value;
+      slugInput.value = selectedModel;
       slugInput.classList.add('hidden');
+      if (modelAutodetectEnabled) {
+        modelCatalogSelect.value = '__autodetect__';
+        modelCatalogStatus.textContent = `Autodetect enabled (default: ${selectedModel}). The model picker will still show all available models.`;
+      }
     }
     invalidateModelIdTest();
   });
@@ -3664,11 +3672,12 @@
             modelInput.classList.add('hidden');
             modelCatalogStatus.textContent =
               `Auto-selected newest active Claude model: ${models[0].label || models[0].id}.`;
-          } else if (!currentSlug) {
+          } else if (modelAutodetectEnabled || !currentSlug) {
             modelCatalogSelect.value = '__autodetect__';
             modelInput.classList.add('hidden');
-            modelCatalogStatus.textContent =
-              `${models.length} model${models.length === 1 ? '' : 's'} loaded. Autodetect shows all available models, or choose a specific model.`;
+            modelCatalogStatus.textContent = currentSlug
+              ? `${models.length} model${models.length === 1 ? '' : 's'} loaded. Autodetect enabled (default: ${currentSlug}).`
+              : `${models.length} model${models.length === 1 ? '' : 's'} loaded. Autodetect shows all available models, or choose a specific model.`;
           } else if (hasMatchingModel) {
             modelCatalogSelect.value = currentSlug;
             modelInput.classList.add('hidden');

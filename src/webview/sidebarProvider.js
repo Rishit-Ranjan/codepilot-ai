@@ -11,30 +11,44 @@ import { sanitizeMcpServer } from '../core/configManager.js';
 
 const execFileAsync = promisify(execFile);
 
-function isTrivialOrGeneralChat(text, hasAttachments) {
-  if (hasAttachments) return false;
-  const normalized = String(text || '').trim().toLowerCase();
-  if (!normalized) return true;
-
-  // Greetings and quick acknowledgments.
-  if (/^(hi+|hey+|hello+|yo|sup|ok+|okay|thanks?|thank you|thx|ty|cool|nice|great|awesome|got it|sure|yes|yeah|yep|no|nope|bye+|good (morning|afternoon|evening|night))[!.?\s]*$/.test(normalized)) {
+function shouldProvideWorkspaceTools(text, attachments) {
+  if (Array.isArray(attachments) && attachments.some((attachment) => typeof attachment?.provider === 'string')) {
     return true;
   }
 
-  // Skip heavy context/tools only for short messages with no code or workspace intent.
-  const wordCount = normalized.split(/\s+/).length;
-  if (wordCount <= 8) {
-    const looksLikeCodeOrWorkspace =
-      /[`\\/_]|(\.\w{1,5}\b)/.test(normalized) ||
-      /\b(file|files|folder|dir|directory|code|codebase|workspace|repo|project|function|class|method|variable|symbol|import|export|bug|error|fix|edit|write|create|delete|refactor|rename|list|search|find|grep|read|open|show|check|test|build|run|install|debug|config|setting|api|endpoint|model|context|smart context|plan|diff|git|terminal|css|html|json|js|ts|py)\b/.test(normalized);
-    if (!looksLikeCodeOrWorkspace) return true;
+  const normalized = String(text || '').trim().toLowerCase();
+  if (!normalized) return false;
+  if (/@(?:files|code|folder|current_file|git_diff|terminal|problems|rules|codebase|docs)\b/i.test(normalized)) {
+    return true;
   }
 
-  return false;
-}
+  const hasFilePath =
+    /(?:^|[\s"'`])[\w.-]+(?:[\\/][\w.-]+)+|(?:^|[\s"'`])[\w.-]+\.[a-z0-9]{1,8}\b/i.test(normalized);
+  if (hasFilePath) return true;
 
-const TOOL_TTL_MS = 3 * 60 * 1000;
-const TOOL_TTL_TURNS = 3;
+  const hasWorkspaceReference =
+    /\b(?:workspace|repo|repository|project|codebase|code|source code|file|files|folder|directory|current file|function|class|method|variable|symbol|git|terminal|diagnostic|problem|diff|extension)\b/.test(normalized);
+  const hasWorkspaceAction =
+    /\b(?:search|find|read|open|show|check|test|build|run|install|debug|edit|create|delete|refactor|rename|list|grep|fix|change|update|modify|explain|review|inspect|analy[sz]e|understand|locate|contain|defined|responsible)\b/.test(normalized);
+  const isHowToQuestion = /^(?:how\b|what\b|why\b|when\b|where\b)/.test(normalized);
+  if (isHowToQuestion) {
+    const hasSpecificWorkspaceReference =
+      /\b(?:my|this|current|open|active)\s+(?:workspace|repo|repository|project|codebase|file|folder|directory|code|function|class|method|variable|symbol|extension)\b|\bthe\s+(?:workspace|repo|repository|project|codebase|current file|current project)\b/.test(normalized);
+    return hasWorkspaceAction && hasSpecificWorkspaceReference;
+  }
+  if (hasWorkspaceReference && hasWorkspaceAction) return true;
+
+  if (/\b(?:use|call|invoke|run)\s+(?:the\s+)?(?:mcp|workspace|read|search|edit|file|codebase)?\s*tools?\b/.test(normalized)) {
+    return true;
+  }
+  if (/\b(?:use|call|invoke)\s+(?:the\s+)?[\w-]*_(?:search|read|file|symbol|diff)\b/.test(normalized)) {
+    return true;
+  }
+
+  const isDirectEditRequest =
+    /^(?:please\s+)?(?:fix|implement|add|create|edit|change|update|delete|refactor|rename)\b/.test(normalized);
+  return isDirectEditRequest;
+}
 
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -143,7 +157,6 @@ class SidebarProvider {
     this._indexerReady = services.indexerReady;
     this._smartContext = new SmartContextEngine(this._indexer);
     this._sessionSmartContext = new Map(); // sessionId -> { query, contextText, summary, timestamp }
-    this._sessionToolTTL = new Map(); // sessionId -> { expiresAt, remainingTurns }
     this._contextProviders = services.contextProviders;
     this._tools = services.toolsRunner;
     this._mcp = services.mcpClientManager;
@@ -364,7 +377,6 @@ class SidebarProvider {
           }
           await this._sessions.deleteSession(msg.sessionId);
           this._sessionSmartContext.delete(msg.sessionId);
-          this._sessionToolTTL.delete(msg.sessionId);
           await this.pushFullState();
           break;
 
@@ -1286,6 +1298,7 @@ class SidebarProvider {
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
     const imageAttachments = validateImageAttachments(msg.imageAttachments);
     const videoAttachments = validateVideoAttachments(msg.videoAttachments, imageAttachments);
+    const needsWorkspaceTools = shouldProvideWorkspaceTools(userText, attachments);
     if (!userText && attachments.length === 0 && imageAttachments.length === 0) return;
 
     const abortController = new AbortController();
@@ -1333,7 +1346,7 @@ class SidebarProvider {
     }
 
     const profile = this._config.getActiveProfile();
-    if (mode === 'agent') await this._mcp?.sync(profile.mcpServers || []);
+    if (mode === 'agent' && needsWorkspaceTools) await this._mcp?.sync(profile.mcpServers || []);
     const activeRules = profile.rules.filter((r) => r.enabled);
     const requestedSkillIds = new Set(Array.isArray(msg.skillIds) ? msg.skillIds : []);
     const lowerUserText = userText.toLowerCase();
@@ -1356,8 +1369,7 @@ class SidebarProvider {
       // when the workspace is indexed, the user provided a query, and @codebase
       // is not already explicitly attached.
       const hasCodebaseAttachment = attachments.some((attachment) => attachment.provider === 'codebase');
-      const hasAnyAttachment = attachments.length > 0 || imageAttachments.length > 0;
-      const skipHeavyContext = mode === 'chat' && isTrivialOrGeneralChat(userText, hasAnyAttachment);
+      const skipHeavyContext = mode === 'chat' && !needsWorkspaceTools;
       const workspaceRoot = this._vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '';
       if (!skipHeavyContext && !hasCodebaseAttachment && userText && workspaceRoot && this._indexer?.isIndexedFor?.(workspaceRoot)) {
         const embedModel = this._config.getModelForRole('embed') || null;
@@ -1403,20 +1415,19 @@ class SidebarProvider {
     const systemParts = [
       'You are CodePilot AI, a precise, privacy-conscious AI coding assistant inside VS Code.',
       'Answer directly and completely with clear, specific language. Avoid vague, incomplete, unrelated, or repetitive responses. Do not repeat phrases or produce nonsensical text; if uncertain or unable to finish, say so plainly and identify what remains.',
-      'Code Discovery & Context Efficiency: Do not read whole files by default. (1) Locate first with search/grep tools to find exact paths, symbols, and line numbers. (2) Read tightly — only the target function/class range plus directly referenced imports/types; expand only if unclear. (3) Trace callers selectively only when changing signatures, return types, or shared state. (4) Edit narrowly with minimal, targeted diffs — do not rewrite or reformat untouched code.',
+      'Workspace Discovery & Context Efficiency: For requests that need workspace inspection, do not read whole files by default. (1) Locate first with search/grep tools to find exact paths, symbols, and line numbers. (2) Read tightly — only the target function/class range plus directly referenced imports/types; expand only if unclear. (3) Trace callers selectively only when changing signatures, return types, or shared state. (4) Edit narrowly with minimal, targeted diffs — do not rewrite or reformat untouched code.',
+      'Workspace Tool Discipline: Use workspace tools only when the request needs information or changes from the user’s actual workspace, or when the user explicitly attached workspace context. Answer general how-to and conceptual questions directly; do not call tools merely because a prompt mentions an error, warning, or fix.',
       `Current Mode: ${mode.toUpperCase()}.`
     ];
     if (mode === 'plan') {
       systemParts.push(
-        'In PLAN mode, produce a clear step-by-step architectural and implementation plan before making changes. You may use read-only workspace tools to inspect files, search the codebase, and verify assumptions. Do not modify files.'
+        'In PLAN mode, produce a clear step-by-step architectural and implementation plan before making changes. Use read-only workspace tools only when Workspace Tool Discipline says they are needed. Do not modify files.'
       );
     } else if (mode === 'agent') {
-      systemParts.push(
-        'In AGENT mode, you can call the provided workspace tools to inspect files, search @codebase, check diagnostics, and make targeted edits.'
-      );
+      systemParts.push('In AGENT mode, use provided workspace tools only when Workspace Tool Discipline says they are needed.');
     } else {
       systemParts.push(
-        'In CHAT mode, you may use read-only workspace tools to search the codebase, list files, read relevant file ranges, and inspect diagnostics when the request depends on the workspace. Do not modify files in CHAT mode.'
+        'In CHAT mode, use provided read-only workspace tools only when Workspace Tool Discipline says they are needed. Do not modify files in CHAT mode.'
       );
     }
     if (activeRules.length > 0) {
@@ -1493,25 +1504,12 @@ class SidebarProvider {
     });
 
     let tools;
-    if (mode === 'agent') {
+    if (!needsWorkspaceTools) {
+      tools = [];
+    } else if (mode === 'agent') {
       tools = [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])];
     } else {
-      const needsTools = !isTrivialOrGeneralChat(userText, attachments.length > 0 || imageAttachments.length > 0);
-      const now = Date.now();
-      const ttl = this._sessionToolTTL.get(session.id);
-      if (needsTools) {
-        this._sessionToolTTL.set(session.id, {
-          expiresAt: now + TOOL_TTL_MS,
-          remainingTurns: TOOL_TTL_TURNS
-        });
-        tools = this._tools.getReadOnlySchemas();
-      } else if (ttl && now < ttl.expiresAt && ttl.remainingTurns > 0) {
-        ttl.remainingTurns -= 1;
-        tools = this._tools.getReadOnlySchemas();
-      } else {
-        this._sessionToolTTL.delete(session.id);
-        tools = [];
-      }
+      tools = this._tools.getReadOnlySchemas();
     }
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     const turnSnapshots = new Map();

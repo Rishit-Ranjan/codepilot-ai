@@ -211,6 +211,8 @@ class LLMClient {
     onToken
   }) {
     const headers = { 'Content-Type': 'application/json' };
+    const deferFreeRouterToolOutput =
+      provider === 'openrouter' && model === 'openrouter/free' && Array.isArray(tools) && tools.length > 0;
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     if (provider === 'openrouter') {
       headers['HTTP-Referer'] = 'https://codepilot-ai.local';
@@ -255,11 +257,15 @@ class LLMClient {
     if (!stream) {
       const json = await res.json();
       const choice = json.choices?.[0]?.message || {};
-      const content = choice.content || '';
+      let content = choice.content || '';
+      const toolCalls = normalizeOpenAIToolCalls(choice.tool_calls);
+      if (deferFreeRouterToolOutput && toolCalls.length === 0 && containsPlainTextToolCall(content)) {
+        content = PLAIN_TEXT_TOOL_CALL_MESSAGE;
+      }
       if (content && onToken) onToken(content);
       return {
         content,
-        toolCalls: normalizeOpenAIToolCalls(choice.tool_calls)
+        toolCalls
       };
     }
 
@@ -292,7 +298,9 @@ class LLMClient {
             if (!delta) continue;
             if (typeof delta.content === 'string' && delta.content.length > 0) {
               fullContent += delta.content;
-              if (onToken) onToken(delta.content);
+              if (!deferFreeRouterToolOutput && onToken) {
+                onToken(delta.content);
+              }
             }
             if (Array.isArray(delta.tool_calls)) {
               for (const tc of delta.tool_calls) {
@@ -320,6 +328,13 @@ class LLMClient {
       name: tc.name,
       arguments: safeJsonParse(tc.arguments, {})
     }));
+
+    if (deferFreeRouterToolOutput) {
+      if (toolCalls.length === 0 && containsPlainTextToolCall(fullContent)) {
+        fullContent = PLAIN_TEXT_TOOL_CALL_MESSAGE;
+      }
+      if (fullContent && onToken) onToken(fullContent);
+    }
 
     return { content: fullContent, toolCalls };
   }
@@ -976,6 +991,13 @@ function normalizeOpenAIToolCalls(rawCalls) {
     name: tc.function?.name || tc.name || '',
     arguments: safeJsonParse(tc.function?.arguments, {})
   }));
+}
+
+const PLAIN_TEXT_TOOL_CALL_MESSAGE =
+  'The OpenRouter free model returned tool-call markup as text instead of calling the workspace tool. Choose a model with tool/function-calling support and try again.';
+
+function containsPlainTextToolCall(content) {
+  return typeof content === 'string' && /<tool_call>\s*[\s\S]{0,1000}?<arg_key>/i.test(content);
 }
 
 function toOllamaConnectionError(error, signal) {

@@ -864,6 +864,73 @@ async function run() {
         parameters: { type: 'object', properties: { path: { type: 'string' } } }
       }
     }];
+    const openRouterFreeModel = {
+      title: 'Free Models Router',
+      provider: 'openrouter',
+      model: 'openrouter/free',
+      apiBase: 'https://openrouter.ai/api/v1',
+      requiresApiKey: true
+    };
+    const priorOpenRouterFetch = global.fetch;
+    const plainTextToolCall =
+      '<tool_call>grep_search<arg_key>query</arg_key><arg_value>shell:true</arg_value></tool_call>';
+    global.fetch = async () => ({
+      ok: true,
+      async json() {
+        return { choices: [{ message: { content: plainTextToolCall } }] };
+      }
+    });
+    const nonStreamingToolMarkupTokens = [];
+    const nonStreamingToolMarkup = await llmClient.chat({
+      modelConfig: openRouterFreeModel,
+      apiKey: 'temporary-openrouter-test-key',
+      messages: [{ role: 'user', content: 'Search for this' }],
+      tools: toolSchema,
+      stream: false,
+      onToken: (token) => nonStreamingToolMarkupTokens.push(token)
+    });
+    assert.ok(nonStreamingToolMarkup.content.includes('tool/function-calling support'));
+    assert.ok(!nonStreamingToolMarkup.content.includes('<tool_call>'));
+    assert.deepStrictEqual(nonStreamingToolMarkupTokens, [nonStreamingToolMarkup.content]);
+
+    const serializedToolCallChunks = [
+      '<tool_call>grep_search<arg_key>query</arg_key>',
+      '<arg_value>shell:true</arg_value></tool_call>'
+    ];
+    global.fetch = async () => {
+      const encoder = new TextEncoder();
+      const sseChunks = serializedToolCallChunks.map((content) =>
+        encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
+      );
+      sseChunks.push(encoder.encode('data: [DONE]\n\n'));
+      let chunkIndex = 0;
+      return {
+        ok: true,
+        body: {
+          getReader() {
+            return {
+              async read() {
+                if (chunkIndex >= sseChunks.length) return { done: true };
+                return { value: sseChunks[chunkIndex++], done: false };
+              }
+            };
+          }
+        }
+      };
+    };
+    const streamingToolMarkupTokens = [];
+    const streamingToolMarkup = await llmClient.chat({
+      modelConfig: openRouterFreeModel,
+      apiKey: 'temporary-openrouter-test-key',
+      messages: [{ role: 'user', content: 'Search for this' }],
+      tools: toolSchema,
+      onToken: (token) => streamingToolMarkupTokens.push(token)
+    });
+    assert.ok(streamingToolMarkup.content.includes('tool/function-calling support'));
+    assert.ok(!streamingToolMarkup.content.includes('<tool_call>'));
+    assert.deepStrictEqual(streamingToolMarkupTokens, [streamingToolMarkup.content]);
+    global.fetch = priorOpenRouterFetch;
+
     const toolFollowupMessages = [
       { role: 'user', content: 'Read two files.' },
       {
@@ -1968,7 +2035,11 @@ async function run() {
     })
   };
   chatProvider._contextProviders = { resolveAttachments: async () => [] };
-  chatProvider._tools = { getEnabledSchemas: () => [] };
+  chatProvider.triggerReindex = async () => {};
+  chatProvider._tools = {
+    getEnabledSchemas: () => [],
+    getReadOnlySchemas: () => toolSchema
+  };
   let interruptedMessageWasPersistedBeforeEvent = false;
   chatProvider.postMessage = (message) => {
     if (message.type === 'streamEnd' && message.message) {
@@ -2001,7 +2072,7 @@ async function run() {
 
   const generation = chatProvider._handleMessage({
     type: 'sendMessage',
-    text: 'Debug this response',
+    text: 'Debug this workspace response',
     attachments: [],
     clientMessageId: 'client-image-test',
     imageAttachments: [
@@ -2015,6 +2086,7 @@ async function run() {
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.ok(generationSignal, 'generation should start with an abort signal');
+  assert.deepStrictEqual(capturedChatOptions.tools, toolSchema);
   assert.ok(
     capturedChatOptions.messages.some((message) =>
       String(message.content).includes('Active Skills')
@@ -2078,6 +2150,67 @@ async function run() {
   });
   const normalCompletion = chatMessages.find((message) => message.type === 'streamEnd');
   assert.strictEqual(normalCompletion.warning, undefined, 'normal stop should not warn');
+
+  let toolsForGreeting;
+  chatProvider._llm.chat = async ({ tools, onToken }) => {
+    toolsForGreeting = tools;
+    onToken('Hi!');
+    return { content: 'Hi!', toolCalls: [] };
+  };
+  chatMessages.length = 0;
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'hi',
+    attachments: []
+  });
+  assert.deepStrictEqual(toolsForGreeting, [], 'greetings should not inherit recent workspace tools');
+
+  let toolsForHowTo;
+  chatProvider._llm.chat = async ({ tools, onToken }) => {
+    toolsForHowTo = tools;
+    onToken('Here is how to fix the warning.');
+    return { content: 'Here is how to fix the warning.', toolCalls: [] };
+  };
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'How do I fix this warning?',
+    attachments: []
+  });
+  assert.deepStrictEqual(toolsForHowTo, [], 'general how-to questions should not receive workspace tools');
+
+  let toolsForContext;
+  chatProvider._llm.chat = async ({ tools, onToken }) => {
+    toolsForContext = tools;
+    onToken('I will use the attached context.');
+    return { content: 'I will use the attached context.', toolCalls: [] };
+  };
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'Explain this',
+    attachments: [{ provider: 'codebase', label: 'Codebase' }]
+  });
+  assert.deepStrictEqual(toolsForContext, toolSchema, '@codebase context should make workspace tools available');
+
+  let toolsForAgentHowTo;
+  let mcpSyncCount = 0;
+  chatProvider._tools.getEnabledSchemas = () => toolSchema;
+  chatProvider._mcp = {
+    async sync() { mcpSyncCount += 1; },
+    getToolDefinitions: () => []
+  };
+  chatProvider._llm.chat = async ({ tools, onToken }) => {
+    toolsForAgentHowTo = tools;
+    onToken('Here is a general explanation.');
+    return { content: 'Here is a general explanation.', toolCalls: [] };
+  };
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'How do I fix this warning?',
+    attachments: [],
+    mode: 'agent'
+  });
+  assert.deepStrictEqual(toolsForAgentHowTo, [], 'Agent mode should not receive tools for general how-to questions');
+  assert.strictEqual(mcpSyncCount, 0, 'Agent mode should not connect MCP tools for general questions');
 
   chatProvider._llm.chat = async ({ onToken }) => {
     onToken('Partial response');

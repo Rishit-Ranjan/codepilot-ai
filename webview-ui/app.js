@@ -2185,9 +2185,13 @@
         fetchPickerModels(provKey);
       }
 
-      const slugList = Array.isArray(liveModels) && liveModels.length > 0
+      const availableSlugs = Array.isArray(liveModels) && liveModels.length > 0
         ? liveModels.map((lm) => lm.id)
         : (DEFAULT_MODELS_BY_PROVIDER[provKey] || []);
+      const slugList = [...availableSlugs];
+      if (m.model && !slugList.includes(m.model)) {
+        slugList.push(m.model);
+      }
 
       if (slugList.length > 0) {
         for (const slug of slugList) {
@@ -2230,15 +2234,16 @@
     if (!appState?.config?.profile) return;
     const chatModels = appState.config.profile.models.filter((m) => m.roles.includes('chat'));
     const modelListEl = document.getElementById('model-picker-list');
-    const query = (document.getElementById('model-picker-search')?.value || '').trim().toLowerCase();
+    const normalizeSearchText = (value) => String(value ?? '').toLowerCase();
+    const query = normalizeSearchText(document.getElementById('model-picker-search')?.value).trim();
     const groupedModels = getGroupedModelEntries(chatModels)
       .map((group) => {
-        if (!query || group.label.toLowerCase().includes(query)) return group;
+        if (!query || normalizeSearchText(group.label).includes(query)) return group;
         const filteredItems = group.items.filter(
           (item) =>
-            item.title.toLowerCase().includes(query) ||
-            item.modelSlug.toLowerCase().includes(query) ||
-            item.subtitle.toLowerCase().includes(query)
+            normalizeSearchText(item.title).includes(query) ||
+            normalizeSearchText(item.modelSlug).includes(query) ||
+            normalizeSearchText(item.subtitle).includes(query)
         );
         return { ...group, items: filteredItems };
       })

@@ -1514,6 +1514,7 @@ class SidebarProvider {
     const allowedToolNames = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
     const turnSnapshots = new Map();
     const checkpointWorkspaceRoot = this._vscode?.workspace?.workspaceFolders?.[0]?.uri?.fsPath || '';
+    const workspaceListingResults = [];
     let accumulatedText = '';
     let outputLimitWarning = '';
     const createTokenEmitter = () => {
@@ -1700,6 +1701,12 @@ class SidebarProvider {
 
         for (const entry of toolResults) {
           if (!entry) continue;
+          if (!entry.skipped && ['ls', 'file_glob_search'].includes(entry.tc.name)) {
+            workspaceListingResults.push({
+              name: entry.tc.name,
+              output: String(entry.output).slice(0, 10000)
+            });
+          }
           if (!entry.skipped) {
             this.postMessage({
               type: 'toolResultNotice',
@@ -1717,15 +1724,19 @@ class SidebarProvider {
         }
       }
 
-      if (hitStepLimit && !abortController.signal.aborted) {
+      if (
+        !abortController.signal.aborted &&
+        (hitStepLimit || (!accumulatedText.trim() && workspaceListingResults.length > 0))
+      ) {
         await this._llm.chat({
           modelConfig: chatModel,
           messages: [
             ...llmMessages,
             {
               role: 'system',
-              content:
-                'You have reached the maximum number of tool calls for this turn. Using the tool results already gathered above, provide your complete final answer now. Do not say you will check or search for anything else.'
+              content: hitStepLimit
+                ? 'You have reached the maximum number of tool calls for this turn. Using the tool results already gathered above, provide your complete final answer now. Do not say you will check or search for anything else.'
+                : 'Your previous response contained no visible text. Using the workspace tool results already gathered above, provide the requested answer now. Do not call tools.'
             }
           ],
           tools: [],
@@ -1737,6 +1748,15 @@ class SidebarProvider {
         });
       }
 
+      const finalContent = accumulatedText.trim()
+        ? accumulatedText
+        : /\b(?:list|show|display|find|what)\b[\s\S]{0,80}\bfiles?\b/i.test(userText) &&
+            workspaceListingResults.length > 0
+          ? `The model did not provide a summary, but the workspace tools returned:\n\n${workspaceListingResults
+              .map(({ name, output }) => `### ${name}\n${output}`)
+              .join('\n\n')
+              .slice(0, 10000)}`
+          : 'The model returned no response text. Try again or choose a different model.';
       const checkpointMeta = this._saveTurnCheckpoint(
         assistantMsgId,
         session.id,
@@ -1746,7 +1766,7 @@ class SidebarProvider {
       const finalMsg = {
         id: assistantMsgId,
         role: 'assistant',
-        content: accumulatedText || '(No response text)',
+        content: finalContent,
         modelTitle: displayModelTitle,
         timestamp: Date.now(),
         ...(checkpointMeta ? { checkpoint: checkpointMeta } : {}),

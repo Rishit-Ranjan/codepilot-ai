@@ -123,6 +123,34 @@ async function testMcpApprovalRouting() {
   assert.deepStrictEqual(approvals, ['Trusted server: read_data', 'Trusted server: read_data']);
   assert.strictEqual(permissionChecks, 0, 'MCP approval must not depend on built-in tool permissions');
   assert.strictEqual(callCount, 1, 'Denied MCP calls must not execute');
+
+  provider._mode = 'chat';
+  provider._sessionSmartContext = new Map();
+  provider._saveTurnCheckpoint = () => null;
+  provider.triggerReindex = async () => {};
+  provider._tools.getReadOnlySchemas = () => [{
+    type: 'function',
+    function: { name: 'ls', description: 'List workspace files', parameters: { type: 'object', properties: {} } }
+  }];
+  provider._tools.execute = async () => '[file] package.json\n[dir] src';
+  let listFilesModelCalls = 0;
+  provider._llm = {
+    async chat() {
+      listFilesModelCalls += 1;
+      if (listFilesModelCalls === 1) {
+        return { content: '', toolCalls: [{ id: 'list-files', name: 'ls', arguments: {} }] };
+      }
+      return { content: '', toolCalls: [] };
+    }
+  };
+  await provider._runChatTurn({
+    text: 'list the files you can see in this workspace',
+    attachments: [{ provider: 'codebase', label: 'Codebase' }],
+    mode: 'chat'
+  });
+  const fileListingReply = session.messages.filter((message) => message.role === 'assistant').slice(-1)[0];
+  assert.match(fileListingReply.content, /\[file\] package\.json/);
+  assert.match(fileListingReply.content, /\[dir\] src/);
 }
 
 async function testMcpConnectionMessages() {

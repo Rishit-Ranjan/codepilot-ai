@@ -43,6 +43,42 @@ function shouldProvideWorkspaceTools(text) {
   return isDirectEditRequest;
 }
 
+function getExplicitlyRequestedToolNames(text) {
+  const normalized = String(text || '').toLowerCase();
+  const toolNames = new Set([
+    'grep_search',
+    'find_symbol',
+    'file_glob_search',
+    'codebase_search',
+    'read_file',
+    'ls',
+    'view_diff',
+    'read_currently_open_file',
+    'view_problems'
+  ].filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(normalized)));
+  if (/\b(?:all\s+)?occurrences?\s+of\b|\bsearch\b.{0,60}\b(?:for|matches|occurrences?)\b/.test(normalized)) {
+    toolNames.add('grep_search');
+  }
+  if (
+    /\b(?:locate|find)\s+(?:the\s+)?(?:symbol|function|class|method|variable|component)\b/.test(normalized) ||
+    /\blocate\s+(?:the\s+)?[a-z_$][\w$]*\b/.test(normalized) ||
+    /\bfind\s+(?:the\s+)?[a-z_$][\w$]*\b/.test(normalized) &&
+      !/\bfind\s+(?:all|files?|folders?|directories?|matches|occurrences?)\b/.test(normalized)
+  ) {
+    toolNames.add('find_symbol');
+  }
+  if (
+    /\b(?:list|show|find)\b.{0,100}\bfiles?\b/.test(normalized) &&
+    (/\.[a-z0-9]{1,6}\b/.test(normalized) || /\bmaxdepth\b/.test(normalized))
+  ) {
+    toolNames.add('file_glob_search');
+  }
+  if (/\b(?:list|show)\b.{0,60}\b(?:contents|entries)\b.{0,40}\b(?:folder|directory)\b/.test(normalized)) {
+    toolNames.add('ls');
+  }
+  return [...toolNames];
+}
+
 const MAX_IMAGE_COUNT = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -746,6 +782,7 @@ class SidebarProvider {
           break;
       }
     } catch (err) {
+      console.error('CodePilot message handler failed:', err);
       this.postMessage({
         type: 'errorToast',
         ...(typeof msg.clientMessageId === 'string' ? { clientMessageId: msg.clientMessageId } : {}),
@@ -1420,7 +1457,7 @@ class SidebarProvider {
       systemParts.push('In AGENT mode, use provided workspace tools only when Workspace Tool Discipline says they are needed.');
     } else {
       systemParts.push(
-        'In CHAT mode, workspace tools are unavailable. Answer using the prompt and any attached @context. If other workspace files must be inspected, ask the user to attach the relevant context or switch to Agent mode. Do not modify files in CHAT mode.'
+        'In CHAT mode, only tools explicitly named in the user request are available. Call only those requested tools, and do not call other workspace tools. You may run multiple explicitly requested read-only tools in parallel. Answer using the prompt and any attached @context. If other workspace files must be inspected, ask the user to attach the relevant context or switch to Agent mode. Do not modify files in CHAT mode.'
       );
     }
     if (activeRules.length > 0) {
@@ -1497,7 +1534,14 @@ class SidebarProvider {
     });
 
     let tools;
-    if (mode === 'chat' || !needsWorkspaceTools) {
+    if (mode === 'chat') {
+      const requestedToolNames = new Set(getExplicitlyRequestedToolNames(userText));
+      tools = requestedToolNames.size > 0
+        ? this._tools.getReadOnlySchemas().filter((schema) =>
+            requestedToolNames.has(schema?.function?.name || schema?.name)
+          )
+        : [];
+    } else if (!needsWorkspaceTools) {
       tools = [];
     } else if (mode === 'agent') {
       tools = [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])];

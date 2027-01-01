@@ -68,6 +68,7 @@ async function testMcpApprovalRouting() {
     })
   };
   provider._vscode = { workspace: { workspaceFolders: [] } };
+  provider._contextProviders = { async resolveAttachments() { return []; } };
   provider._contextProviders = { resolveAttachments: async () => [] };
   provider._tools = {
     getEnabledSchemas: () => [],
@@ -153,6 +154,55 @@ async function testMcpApprovalRouting() {
   const fileListingReply = session.messages.filter((message) => message.role === 'assistant').slice(-1)[0];
   assert.match(fileListingReply.content, /\[file\] package\.json/);
   assert.match(fileListingReply.content, /\[dir\] src/);
+
+  provider._mode = 'chat';
+  const requestedSchemas = ['grep_search', 'find_symbol', 'file_glob_search', 'ls'].map((name) => ({
+    type: 'function',
+    function: { name, description: name, parameters: { type: 'object', properties: {} } }
+  }));
+  provider._tools.getReadOnlySchemas = () => requestedSchemas;
+  let startedToolCount = 0;
+  let resolveAllToolsStarted;
+  const allToolsStarted = new Promise((resolve) => {
+    resolveAllToolsStarted = resolve;
+  });
+  provider._tools.execute = async (name) => {
+    startedToolCount += 1;
+    if (startedToolCount === 3) resolveAllToolsStarted();
+    await allToolsStarted;
+    return `${name} result`;
+  };
+  let chatToolRequestCount = 0;
+  let schemasSentToChat;
+  provider._llm = {
+    async chat(options) {
+      chatToolRequestCount += 1;
+      if (chatToolRequestCount === 1) {
+        schemasSentToChat = options.tools;
+        return {
+          content: '',
+          toolCalls: ['grep_search', 'find_symbol', 'file_glob_search'].map((name) => ({
+            id: `chat-${name}`,
+            name,
+            arguments: { query: name, pattern: '**/*.{js,jsx}', maxDepth: 2 }
+          }))
+        };
+      }
+      options.onToken('All three searches completed.');
+      return { content: 'All three searches completed.', toolCalls: [] };
+    }
+  };
+  await provider._runChatTurn({
+    text: 'Find all occurrences of useState, locate App, and list .jsx and .js files with maxDepth: 2. Run them together and summarize what you find.',
+    attachments: [],
+    mode: 'chat'
+  });
+  assert.deepStrictEqual(
+    schemasSentToChat.map((schema) => schema.function.name),
+    ['grep_search', 'find_symbol', 'file_glob_search'],
+    'Chat should receive only the explicitly requested tools'
+  );
+  assert.strictEqual(startedToolCount, 3, 'all explicitly requested read-only tools should run in parallel');
 }
 
 async function testMcpConnectionMessages() {

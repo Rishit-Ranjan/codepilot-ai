@@ -11,29 +11,22 @@ import { sanitizeMcpServer } from '../core/configManager.js';
 
 const execFileAsync = promisify(execFile);
 
-function shouldProvideWorkspaceTools(text, attachments) {
-  if (Array.isArray(attachments) && attachments.some((attachment) => typeof attachment?.provider === 'string')) {
-    return true;
-  }
-
+function shouldProvideWorkspaceTools(text) {
   const normalized = String(text || '').trim().toLowerCase();
   if (!normalized) return false;
-  if (/@(?:files|code|folder|current_file|git_diff|terminal|problems|rules|codebase|docs)\b/i.test(normalized)) {
-    return true;
-  }
 
   const hasFilePath =
     /(?:^|[\s"'`])[\w.-]+(?:[\\/][\w.-]+)+|(?:^|[\s"'`])[\w.-]+\.[a-z0-9]{1,8}\b/i.test(normalized);
   if (hasFilePath) return true;
 
   const hasWorkspaceReference =
-    /\b(?:workspace|repo|repository|project|codebase|code|source code|file|files|folder|directory|current file|function|class|method|variable|symbol|git|terminal|diagnostic|problem|diff|extension)\b/.test(normalized);
+    /\b(?:workspace|repo|repository|project|codebase|file|files|folder|directory|current file|git|terminal|diagnostic|problem|diff|extension)\b/.test(normalized);
   const hasWorkspaceAction =
-    /\b(?:search|find|read|open|show|check|test|build|run|install|debug|edit|create|delete|refactor|rename|list|grep|fix|change|update|modify|explain|review|inspect|analy[sz]e|understand|locate|contain|defined|responsible)\b/.test(normalized);
+    /\b(?:search|find|read|open|show|check|test|build|run|install|debug|edit|create|delete|refactor|rename|list|grep|fix|change|update|modify|review|inspect|analy[sz]e|locate|contain|defined|responsible)\b/.test(normalized);
   const isHowToQuestion = /^(?:how\b|what\b|why\b|when\b|where\b)/.test(normalized);
   if (isHowToQuestion) {
     const hasSpecificWorkspaceReference =
-      /\b(?:my|this|current|open|active)\s+(?:workspace|repo|repository|project|codebase|file|folder|directory|code|function|class|method|variable|symbol|extension)\b|\bthe\s+(?:workspace|repo|repository|project|codebase|current file|current project)\b/.test(normalized);
+      /\b(?:my|this|current|open|active)\s+(?:workspace|repo|repository|project|codebase|file|folder|directory|extension)\b|\bthe\s+(?:workspace|repo|repository|project|codebase|current file|current project)\b/.test(normalized);
     return hasWorkspaceAction && hasSpecificWorkspaceReference;
   }
   if (hasWorkspaceReference && hasWorkspaceAction) return true;
@@ -46,7 +39,7 @@ function shouldProvideWorkspaceTools(text, attachments) {
   }
 
   const isDirectEditRequest =
-    /^(?:please\s+)?(?:fix|implement|add|create|edit|change|update|delete|refactor|rename)\b/.test(normalized);
+    /^(?:please\s+)?(?:fix|implement|add|create|edit|change|update|delete|refactor|rename)\b.*\b(?:workspace|repo|repository|project|file|code|function|class|method|test|feature|component|module|endpoint|parser|bug|error|issue)\b/.test(normalized);
   return isDirectEditRequest;
 }
 
@@ -1298,7 +1291,7 @@ class SidebarProvider {
     const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
     const imageAttachments = validateImageAttachments(msg.imageAttachments);
     const videoAttachments = validateVideoAttachments(msg.videoAttachments, imageAttachments);
-    const needsWorkspaceTools = shouldProvideWorkspaceTools(userText, attachments);
+    const needsWorkspaceTools = shouldProvideWorkspaceTools(userText);
     if (!userText && attachments.length === 0 && imageAttachments.length === 0) return;
 
     const abortController = new AbortController();
@@ -1415,8 +1408,8 @@ class SidebarProvider {
     const systemParts = [
       'You are CodePilot AI, a precise, privacy-conscious AI coding assistant inside VS Code.',
       'Answer directly and completely with clear, specific language. Avoid vague, incomplete, unrelated, or repetitive responses. Do not repeat phrases or produce nonsensical text; if uncertain or unable to finish, say so plainly and identify what remains.',
-      'Workspace Discovery & Context Efficiency: For requests that need workspace inspection, do not read whole files by default. (1) Locate first with search/grep tools to find exact paths, symbols, and line numbers. (2) Read tightly — only the target function/class range plus directly referenced imports/types; expand only if unclear. (3) Trace callers selectively only when changing signatures, return types, or shared state. (4) Edit narrowly with minimal, targeted diffs — do not rewrite or reformat untouched code.',
-      'Workspace Tool Discipline: Use workspace tools only when the request needs information or changes from the user’s actual workspace, or when the user explicitly attached workspace context. Answer general how-to and conceptual questions directly; do not call tools merely because a prompt mentions an error, warning, or fix.',
+      'Workspace Discovery & Context Efficiency: When workspace tools are available and a request needs workspace inspection, do not read whole files by default. (1) Locate first with search/grep tools to find exact paths, symbols, and line numbers. (2) Read tightly — only the target function/class range plus directly referenced imports/types; expand only if unclear. (3) Trace callers selectively only when changing signatures, return types, or shared state. (4) Edit narrowly with minimal, targeted diffs — do not rewrite or reformat untouched code.',
+      'Workspace Tool Discipline: Use workspace tools only for a specific request that needs information or changes from the user’s actual workspace. An attached context such as @codebase supplies context but does not itself require a tool call. Answer general how-to and conceptual questions directly; do not call tools merely because a prompt mentions an error, warning, or fix.',
       `Current Mode: ${mode.toUpperCase()}.`
     ];
     if (mode === 'plan') {
@@ -1427,7 +1420,7 @@ class SidebarProvider {
       systemParts.push('In AGENT mode, use provided workspace tools only when Workspace Tool Discipline says they are needed.');
     } else {
       systemParts.push(
-        'In CHAT mode, use provided read-only workspace tools only when Workspace Tool Discipline says they are needed. Do not modify files in CHAT mode.'
+        'In CHAT mode, workspace tools are unavailable. Answer using the prompt and any attached @context. If other workspace files must be inspected, ask the user to attach the relevant context or switch to Agent mode. Do not modify files in CHAT mode.'
       );
     }
     if (activeRules.length > 0) {
@@ -1504,7 +1497,7 @@ class SidebarProvider {
     });
 
     let tools;
-    if (!needsWorkspaceTools) {
+    if (mode === 'chat' || !needsWorkspaceTools) {
       tools = [];
     } else if (mode === 'agent') {
       tools = [...this._tools.getEnabledSchemas(), ...(this._mcp?.getToolDefinitions() || [])];

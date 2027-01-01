@@ -124,14 +124,16 @@ async function testMcpApprovalRouting() {
   assert.strictEqual(permissionChecks, 0, 'MCP approval must not depend on built-in tool permissions');
   assert.strictEqual(callCount, 1, 'Denied MCP calls must not execute');
 
-  provider._mode = 'chat';
+  provider._mode = 'agent';
   provider._sessionSmartContext = new Map();
   provider._saveTurnCheckpoint = () => null;
   provider.triggerReindex = async () => {};
-  provider._tools.getReadOnlySchemas = () => [{
+  const lsSchema = {
     type: 'function',
     function: { name: 'ls', description: 'List workspace files', parameters: { type: 'object', properties: {} } }
-  }];
+  };
+  provider._tools.getEnabledSchemas = () => [lsSchema];
+  provider._tools.getReadOnlySchemas = () => [lsSchema];
   provider._tools.execute = async () => '[file] package.json\n[dir] src';
   let listFilesModelCalls = 0;
   provider._llm = {
@@ -146,7 +148,7 @@ async function testMcpApprovalRouting() {
   await provider._runChatTurn({
     text: 'list the files you can see in this workspace',
     attachments: [{ provider: 'codebase', label: 'Codebase' }],
-    mode: 'chat'
+    mode: 'agent'
   });
   const fileListingReply = session.messages.filter((message) => message.role === 'assistant').slice(-1)[0];
   assert.match(fileListingReply.content, /\[file\] package\.json/);
@@ -2062,7 +2064,13 @@ async function run() {
       settings: { streamResponses: true, temperature: 0.2, maxTokens: 128 }
     })
   };
-  chatProvider._contextProviders = { resolveAttachments: async () => [] };
+  chatProvider._contextProviders = {
+    async resolveAttachments(attachments) {
+      return attachments.some((attachment) => attachment.provider === 'codebase')
+        ? [{ title: 'Codebase context', content: 'Workspace contains src/index.js.' }]
+        : [];
+    }
+  };
   chatProvider.triggerReindex = async () => {};
   chatProvider._tools = {
     getEnabledSchemas: () => [],
@@ -2114,7 +2122,7 @@ async function run() {
     await new Promise((resolve) => setImmediate(resolve));
   }
   assert.ok(generationSignal, 'generation should start with an abort signal');
-  assert.deepStrictEqual(capturedChatOptions.tools, toolSchema);
+  assert.deepStrictEqual(capturedChatOptions.tools, []);
   assert.ok(
     capturedChatOptions.messages.some((message) =>
       String(message.content).includes('Active Skills')
@@ -2206,18 +2214,45 @@ async function run() {
   });
   assert.deepStrictEqual(toolsForHowTo, [], 'general how-to questions should not receive workspace tools');
 
-  let toolsForContext;
-  chatProvider._llm.chat = async ({ tools, onToken }) => {
-    toolsForContext = tools;
-    onToken('I will use the attached context.');
-    return { content: 'I will use the attached context.', toolCalls: [] };
+  let toolsForAttachedExplanation;
+  let messagesForAttachedExplanation;
+  chatProvider._llm.chat = async ({ tools, messages, onToken }) => {
+    toolsForAttachedExplanation = tools;
+    messagesForAttachedExplanation = messages;
+    onToken('I can explain the attached context directly.');
+    return { content: 'I can explain the attached context directly.', toolCalls: [] };
   };
   await chatProvider._handleMessage({
     type: 'sendMessage',
     text: 'Explain this',
     attachments: [{ provider: 'codebase', label: 'Codebase' }]
   });
-  assert.deepStrictEqual(toolsForContext, toolSchema, '@codebase context should make workspace tools available');
+  assert.deepStrictEqual(
+    toolsForAttachedExplanation,
+    [],
+    '@codebase context alone should not trigger workspace tool use'
+  );
+  assert.ok(messagesForAttachedExplanation.some((message) =>
+    String(message.content).includes('Workspace contains src/index.js.')
+  ));
+
+  let toolsForContext;
+  let messagesForContext;
+  chatProvider._llm.chat = async ({ tools, messages, onToken }) => {
+    toolsForContext = tools;
+    messagesForContext = messages;
+    onToken('I will use the attached context.');
+    return { content: 'I will use the attached context.', toolCalls: [] };
+  };
+  await chatProvider._handleMessage({
+    type: 'sendMessage',
+    text: 'Search the attached codebase for authentication',
+    attachments: [{ provider: 'codebase', label: 'Codebase' }]
+  });
+  assert.deepStrictEqual(toolsForContext, [], 'Chat mode must not provide model-callable workspace tools');
+  assert.ok(messagesForContext.some((message) =>
+    String(message.content).includes('Workspace contains src/index.js.')
+  ));
 
   let toolsForAgentHowTo;
   let mcpSyncCount = 0;

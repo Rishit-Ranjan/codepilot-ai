@@ -251,8 +251,7 @@ export class SmartContextEngine {
     const state = createContextState({
       tokenBudget,
       maxFilesPerBatch,
-      maxIterations,
-      maxDepth: options.maxDepth
+      maxIterations
     });
 
     if (!this._indexer || !query || !query.trim()) {

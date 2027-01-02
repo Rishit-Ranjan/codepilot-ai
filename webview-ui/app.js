@@ -1419,6 +1419,7 @@
       attachments: Array.isArray(message.attachments) ? message.attachments.map((attachment) => ({ ...attachment })) : []
     };
     chatInput.value = message.content || '';
+    resizeChatInput();
     updateEditComposer();
     chatInput.focus();
     chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);

@@ -12,6 +12,7 @@ import { SessionManager } from '../src/core/sessionManager.js';
 import { CodebaseIndexer } from '../src/indexing/codebaseIndexer.js';
 import { LLMClient } from '../src/llm/llmClient.js';
 import { BuiltInToolsRunner } from '../src/tools/builtInTools.js';
+import { SmartContextEngine } from '../src/context/smartContextEngine.js';
 import {
   SidebarProvider,
   validateImageAttachments,
@@ -353,6 +354,16 @@ async function testMcpStreamableHttp(secretManager) {
 
 async function run() {
   console.log('Running CodePilot AI verification tests...');
+
+  const contextEngine = new SmartContextEngine({
+    getStatus: () => ({}),
+    searchCodebase: () => []
+  });
+  const contextResult = await contextEngine.explore({
+    query: 'Find code in the workspace',
+    workspaceRoot: ''
+  });
+  assert.strictEqual(contextResult.state.maxDepth, Infinity);
 
   // CLI integration argument and stream adaptation tests
   const claudeInvocation = buildCliInvocation('claude', '');

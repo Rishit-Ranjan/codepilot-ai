@@ -2331,7 +2331,7 @@
     modelLabelEl.textContent = modelLabel;
     modelPickerEl.title = modelLabel === 'Select Model'
       ? 'Select Model (Ctrl+\')'
-      : `Select model: ${modelLabel} (Ctrl+')`;
+      : `Selected model: ${modelLabel} (Ctrl+')`;
     modelPickerEl.setAttribute('aria-label', modelPickerEl.title);
     requestAnimationFrame(() => {
       if (modelLabel !== 'Select Model' && modelLabelEl.scrollWidth > modelLabelEl.clientWidth) {

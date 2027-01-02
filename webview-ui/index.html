@@ -141,7 +141,12 @@
               <!-- Model Picker -->
               <div class="cp-dropdown-wrap">
                 <button id="btn-model-picker" class="cp-pill-btn" title="Select Model (Ctrl+')">
-                  <span id="label-model">Select model</span> &#9662;
+                  <svg class="cp-model-icon" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 1.5 13.5 4.7v6.6L8 14.5l-5.5-3.2V4.7L8 1.5Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                    <path d="m8 4.2.9 2.2 2.2.9-2.2.9L8 10.4l-.9-2.2-2.2-.9 2.2-.9L8 4.2Z" fill="currentColor"/>
+                  </svg>
+                  <span id="label-model">Select model</span>
+                  <span id="model-picker-chevron" aria-hidden="true">&#9662;</span>
                 </button>
                 <div id="menu-model-picker" class="cp-popover hidden">
                   <div class="cp-popover-title">

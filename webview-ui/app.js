@@ -2329,7 +2329,10 @@
     const modelPickerEl = document.getElementById('btn-model-picker');
     const modelLabel = liveModel?.label || liveModel?.id || activeSlug || activeChatModel?.title || 'Select Model';
     modelLabelEl.textContent = modelLabel;
-    modelPickerEl.title = 'Select Model (Ctrl+\')';
+    modelPickerEl.title = modelLabel === 'Select Model'
+      ? 'Select Model (Ctrl+\')'
+      : `Select model: ${modelLabel} (Ctrl+')`;
+    modelPickerEl.setAttribute('aria-label', modelPickerEl.title);
     requestAnimationFrame(() => {
       if (modelLabel !== 'Select Model' && modelLabelEl.scrollWidth > modelLabelEl.clientWidth) {
         modelPickerEl.title = modelLabel;

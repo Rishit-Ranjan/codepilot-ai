@@ -491,6 +491,12 @@ textarea:focus-visible,
   vertical-align: bottom;
 }
 
+.cp-model-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
 .cp-mode-icon {
   width: 14px;
   height: 14px;
@@ -1933,7 +1939,17 @@ textarea:focus-visible,
   }
 
   #btn-model-picker {
-    max-width: 150px;
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    padding-inline: 0;
+    justify-content: center;
+    gap: 0;
+  }
+
+  #btn-model-picker #label-model,
+  #model-picker-chevron {
+    display: none;
   }
 
 }
